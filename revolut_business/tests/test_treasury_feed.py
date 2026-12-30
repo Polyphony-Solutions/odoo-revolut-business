@@ -1,4 +1,7 @@
+import os
 from datetime import date, timedelta
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest.mock import patch
 from uuid import uuid4
 
@@ -6,6 +9,7 @@ from odoo import fields
 from odoo.tests import tagged
 from odoo.addons.account.tests.common import AccountTestInvoicingCommon
 
+from .. import vault
 from ..models import integration
 
 
@@ -42,7 +46,13 @@ class TestTreasuryFeed(AccountTestInvoicingCommon):
             self.assertEqual(params["account"], account)
             return [tx for tx in rows if params["from"] <= tx["created_at"][:10] < params["to"]]
 
-        with patch.object(integration, "configuration", return_value={}), patch.object(integration, "call", side_effect=read), patch.dict(integration.os.environ, ODOO_REVOLUT_CONFIG="test"):
+        with TemporaryDirectory() as tmp, patch.dict(os.environ), patch.object(
+                vault, "PROJECT_ROOT", Path(tmp)), patch.object(
+                integration, "configuration", return_value={}), patch.object(integration, "call", side_effect=read):
+            os.environ.pop("ODOO_REVOLUT_CONFIG", None)
+            profile = Path(tmp) / vault.PROJECT_PROFILE
+            profile.parent.mkdir()
+            profile.write_text("{}")
             lines._cron_revolut_treasury()
             self.assertEqual(journal.revolut_account, account)
             domain = [("journal_id", "=", journal.id), ("revolut_leg_key", "!=", False)]

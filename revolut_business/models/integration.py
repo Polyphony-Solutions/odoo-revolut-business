@@ -1,5 +1,4 @@
 import json
-import os
 from datetime import date, datetime, time, timedelta
 from uuid import UUID, uuid4
 
@@ -11,7 +10,7 @@ from ..client import call
 from ..treasury import statement_values
 
 
-from ..vault import configuration, parameter
+from ..vault import config_path, configuration, parameter
 
 
 class Payment(models.Model):
@@ -129,7 +128,7 @@ class TreasuryLine(models.Model):
 
     @api.model
     def _cron_revolut_treasury(self):
-        if not os.environ.get("ODOO_REVOLUT_CONFIG"):
+        if config_path() is None:
             return
         journals = self.env["account.journal"].search([("revolut_usage", "=", "savings")])
         for journal in journals:

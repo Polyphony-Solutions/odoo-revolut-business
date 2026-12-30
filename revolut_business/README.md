@@ -23,6 +23,8 @@ The hosting administrator sets `ODOO_REVOLUT_CONFIG` to a private, service-reada
 }
 ```
 
+On Odoo.sh, when the host variable is unset, version 20.0.0.8.1 also checks `.config/revolut-business.json` at the connected customer repository root. A configured host path takes precedence even if it is broken. Test this option using an inert marker. Staging running the same code revision may receive a copy. Keep production secrets outside Git. See the [full Odoo.sh rebuild and staging test SOP](../README.md#odoosh-project-profile-test-sop).
+
 In the appropriate Odoo company, a Settings administrator with Accounting access opens **Accounting → Configuration → Revolut Business setup**. Select **Connect read-only feeds**, enter the API key and, for a signing-enabled key, its signing private PEM. After Odoo tests both read endpoints, select a bank journal, the matching current account or a verified Treasury interest credit, and the first uncovered statement day. Activating the shared schedule starts all journals already mapped to that schedule. During parallel operation with Salt Edge, use a separate validation journal or an isolated copy. The two providers have different transaction identifiers.
 
 To add another journal, choose **Map another bank journal**. This reuses the saved feed connection.

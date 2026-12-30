@@ -2,19 +2,52 @@ import hmac
 import json
 import os
 import time
-from tempfile import NamedTemporaryFile
+from pathlib import Path
+from tempfile import NamedTemporaryFile, TemporaryDirectory
 from unittest.mock import patch
 from uuid import uuid4
 
 from cryptography.fernet import Fernet
 from odoo.exceptions import UserError
 from odoo.tests import HttpCase, TransactionCase, tagged
+from .. import vault
 from ..models import connect
 from ..vault import callback_token, configuration, parameter
 from ..webhook import CallbackBudget, verified_signal
 
 
 class TestSetup(TransactionCase):
+    def test_project_profile_and_host_override(self):
+        params = self.env["ir.config_parameter"].sudo()
+        company = self.env.company.id
+        with TemporaryDirectory() as tmp, patch.dict(os.environ), patch.object(vault, "PROJECT_ROOT", Path(tmp)):
+            os.environ.pop("ODOO_REVOLUT_CONFIG", None)
+            path = Path(tmp) / vault.PROJECT_PROFILE
+            self.assertIsNone(vault.config_path())
+            path.parent.mkdir()
+            config = {"database": self.env.cr.dbname, "uuid": params.get_str("database.uuid"),
+                      "companies": {str(company): {"environment": "sandbox"}}}
+            path.write_text(json.dumps(config))
+            self.assertEqual(vault.config_path(), path)
+            self.assertEqual(vault.host_profile(self.env, company), {"environment": "sandbox"})
+            params.set_bool("database.is_neutralized", True)
+            config["companies"][str(company)]["environment"] = "production"
+            path.write_text(json.dumps(config))
+            with self.assertRaises(UserError):
+                vault.host_profile(self.env, company)
+            config["database"] = "__probe_only__"
+            path.write_text(json.dumps(config))
+            with self.assertRaises(UserError):
+                vault.host_profile(self.env, company)
+            missing = Path(tmp) / "missing-host-profile"
+            os.environ["ODOO_REVOLUT_CONFIG"] = str(missing)
+            self.assertEqual(vault.config_path(), missing)
+            with self.assertRaises(FileNotFoundError):
+                vault.host_profile(self.env, company)
+            os.environ["ODOO_REVOLUT_CONFIG"] = ""
+            with self.assertRaises(UserError):
+                vault.config_path()
+
     def test_guided_connection_and_payment_opt_in(self):
         env = self.env
         company = env.company.id
