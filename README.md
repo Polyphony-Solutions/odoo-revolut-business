@@ -1,5 +1,7 @@
 # Revolut Business for Odoo 20
 
+**Alpha — for testing only.** Install in a Sandbox or staging database. This release has not been qualified for production accounting or live outgoing payments.
+
 Polyphony Solutions maintains this independent integration for self-hosted Odoo Accounting. Import current-account and Treasury transactions by scheduled polling or signed webhook. Businesses use their own Revolut credentials. Outgoing payments require a separate opt-in.
 
 Add the repository directory to the Odoo addons path, update the apps list, then install **Revolut Business Payments and Treasury** (`revolut_business`). Configure one company and bank journal at a time. The host administrator supplies the credential vault configuration.
