@@ -1,8 +1,9 @@
 {
     "name": "Revolut Business Payments and Treasury",
-    "version": "20.0.0.8.1",
+    "version": "20.0.0.8.2",
     "depends": ["account"],
     "author": "Polyphony Solutions",
+    "website": "https://polyphony.solutions/",
     "category": "Accounting/Accounting",
     "summary": "Send supplier payments and import savings transactions with Revolut Business",
     "description": "Synchronise bank journals and initiate payments through Revolut Business.",

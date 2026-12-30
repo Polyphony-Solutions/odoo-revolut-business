@@ -27,6 +27,11 @@
                             <div class="content-group" invisible="not revolut_treasury_active"><field name="revolut_treasury_interval" class="oe_inline"/> <field name="revolut_treasury_unit" class="oe_inline"/></div>
                         </setting>
                     </block>
+                    <block title="Publisher">
+                        <setting string="Polyphony Solutions">
+                            <a href="https://polyphony.solutions/" target="_blank" rel="noopener noreferrer">Visit the Polyphony Solutions website</a>
+                        </setting>
+                    </block>
                 </app>
             </xpath>
         </field>
