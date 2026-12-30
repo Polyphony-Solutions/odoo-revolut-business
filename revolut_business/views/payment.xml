@@ -1,0 +1,27 @@
+<odoo>
+    <record id="payment_form_revolut" model="ir.ui.view">
+        <field name="name">account.payment.form.revolut</field>
+        <field name="model">account.payment</field>
+        <field name="inherit_id" ref="account.view_account_payment_form"/>
+        <field name="arch" type="xml">
+            <xpath expr="//header" position="inside">
+                <field name="is_matched" invisible="1"/>
+                <field name="is_sent" invisible="1"/>
+                <button name="action_revolut_prepare" type="object" string="Prepare Revolut payment"
+                        groups="account.group_account_manager" invisible="revolut_request or payment_type != 'outbound' or state != 'paid' or is_sent or is_matched"/>
+                <button name="action_revolut_send" type="object" string="Send via Revolut"
+                        groups="account.group_account_manager" invisible="revolut_state != 'prepared'"
+                        confirm="Send this payment to the trusted bank account shown on this payment?"/>
+                <button name="action_revolut_refresh" type="object" string="Check Revolut status"
+                        groups="account.group_account_manager" invisible="not revolut_request"/>
+            </xpath>
+            <xpath expr="//sheet" position="inside">
+                <group string="Revolut" invisible="not revolut_request">
+                    <field name="revolut_state"/>
+                    <field name="revolut_request"/>
+                    <field name="revolut_transaction"/>
+                </group>
+            </xpath>
+        </field>
+    </record>
+</odoo>

@@ -1,0 +1,6 @@
+id,name,model_id,group_id/id,operation,domain
+access_revolut_beneficiary_manager,Revolut beneficiary manager,revolut.beneficiary,account.group_account_manager,crud,
+beneficiary_company_rule,Revolut beneficiaries in allowed companies,revolut.beneficiary,,crud,"[('company_id', 'in', company_ids)]"
+access_revolut_connect_system,Configure Revolut Business,revolut.connect,base.group_system,crud,
+access_revolut_map_system,Map Revolut journals,revolut.map.journal,base.group_system,crud,
+access_revolut_choice_system,Select Revolut accounts,revolut.account.choice,base.group_system,crud,

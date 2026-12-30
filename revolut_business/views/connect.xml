@@ -1,0 +1,44 @@
+<odoo>
+    <record id="connect_form" model="ir.ui.view">
+        <field name="name">revolut.connect.form</field><field name="model">revolut.connect</field>
+        <field name="arch" type="xml">
+            <form string="Set up Revolut Business">
+                <group><field name="company_id" readonly="1"/><field name="purpose"/></group>
+                <p invisible="purpose != 'feed'">Create a Business API key with Accounts and Transactions read permissions. Next, choose the matching bank journal and its first import day. Reconnecting a feed clears its payment and webhook credentials.</p>
+                <p invisible="purpose != 'payment'">Use a separate key for this business with Accounts read and Transfers to counterparties write permissions. Saving enables Accounting administrators to prepare and send payments.</p>
+                <p invisible="purpose != 'webhook'">Copy the full callback URL, including its final segment. For an existing subscription, update its URL in Revolut before applying this setup. Register TransactionCreated and TransactionStateChanged with the HTTPS callback URL shown below. Enter the webhook signing secret below.</p>
+                <group invisible="purpose != 'webhook'"><field name="webhook_url" readonly="1"/></group>
+                <group invisible="purpose in ('disable', 'poll', 'map')">
+                    <field name="credential" string="API key or webhook secret" password="True"/>
+                    <field name="signing_key" string="Signing private key (PEM)" invisible="purpose == 'webhook'" widget="text" style="-webkit-text-security: disc"/>
+                </group>
+                <footer><button name="action_connect" type="object" string="Apply" class="btn-primary"/>
+                <button string="Cancel" special="cancel"/></footer>
+            </form>
+        </field>
+    </record>
+    <record id="map_journal_form" model="ir.ui.view">
+        <field name="name">revolut.map.journal.form</field><field name="model">revolut.map.journal</field>
+        <field name="arch" type="xml">
+            <form string="Map a Revolut journal">
+                <group>
+                    <field name="company_id" readonly="1"/>
+                    <field name="journal_id" domain="[('company_id','=',company_id), ('type','=','bank')]" required="1"/>
+                    <field name="usage"/>
+                    <field name="choice_id" domain="[('mapping_id','=',id)]" options="{'no_create': True}" invisible="usage != 'funding'" required="usage == 'funding'"/>
+                    <field name="interest_tx" invisible="usage != 'savings'" required="usage == 'savings'"/>
+                    <field name="first_day" required="1"/>
+                    <field name="enable_schedule"/>
+                </group>
+                <p>Use the first day after your last reconciled import. Keep an existing bank feed on its own journal during parallel testing.</p>
+                <footer><button name="action_map" type="object" string="Save journal mapping" class="btn-primary"/>
+                    <button string="Finish without mapping" special="cancel"/></footer>
+            </form>
+        </field>
+    </record>
+    <record id="action_connect" model="ir.actions.act_window">
+        <field name="name">Revolut Business setup</field><field name="res_model">revolut.connect</field>
+        <field name="view_mode">form</field><field name="target">new</field>
+    </record>
+    <menuitem id="menu_revolut_setup" name="Revolut Business setup" parent="account.menu_finance_configuration" action="action_connect" groups="base.group_system"/>
+</odoo>

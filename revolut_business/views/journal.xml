@@ -1,0 +1,27 @@
+<odoo>
+    <record id="journal_revolut_form" model="ir.ui.view">
+        <field name="name">account.journal.revolut.setup</field>
+        <field name="model">account.journal</field>
+        <field name="inherit_id" ref="account.view_account_journal_form"/>
+        <field name="arch" type="xml">
+            <page name="advanced_settings" position="after">
+                <page string="Revolut" groups="account.group_account_manager" invisible="type != 'bank'">
+                    <group>
+                        <field name="revolut_usage"/>
+                        <field name="revolut_interest_transaction" invisible="revolut_usage != 'savings'"/>
+                        <field name="revolut_account" invisible="not revolut_usage"/>
+                        <field name="revolut_current_feed" invisible="revolut_usage != 'funding'"/>
+                        <field name="revolut_first_day" invisible="revolut_usage != 'savings' and not revolut_current_feed"/>
+                    </group>
+                    <field name="revolut_beneficiaries" invisible="revolut_usage != 'funding'">
+                        <list editable="bottom">
+                            <field name="bank_id" domain="[('allow_out_payment', '=', True)]"/>
+                            <field name="counterparty_id"/>
+                            <field name="destination_id"/>
+                        </list>
+                    </field>
+                </page>
+            </page>
+        </field>
+    </record>
+</odoo>

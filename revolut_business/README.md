@@ -1,0 +1,66 @@
+# Revolut Business for Odoo 20
+
+Open-source integration for self-hosted Odoo 20 with the Accounting addon. Each business operates its own Revolut API connection. The app sends requests directly from its Odoo workers to Revolut. Installation leaves the Treasury scheduler inactive.
+
+## Configure a company
+
+Each customer creates its own Business API key in the Revolut API Console. For a feed, grant **Accounts read** and **Transactions read** only. Register an Ed25519 public key if required for the selected permissions. Keep the matching PEM private. Use a different key for each environment. Odoo checks that the required reads succeed. The customer verifies the effective permissions in Revolut.
+
+The hosting administrator sets `ODOO_REVOLUT_CONFIG` to a private, service-readable JSON file outside the addons directory, database, backups of the database and filestore. Provision a distinct Fernet key for each company and environment, generated using `cryptography.fernet.Fernet.generate_key()`. Keep a protected backup of this host key. Losing it requires re-entering the credentials. Replace these placeholders:
+
+```json
+{
+  "database": "YOUR_DATABASE",
+  "uuid": "YOUR_DATABASE_UUID",
+  "companies": {
+    "1": {
+      "environment": "sandbox",
+      "vault_key": "YOUR_COMPANY_FERNET_KEY"
+    }
+  }
+}
+```
+
+In the appropriate Odoo company, a Settings administrator with Accounting access opens **Accounting → Configuration → Revolut Business setup**. Select **Connect read-only feeds**, enter the API key and, for a signing-enabled key, its signing private PEM. After Odoo tests both read endpoints, select a bank journal, the matching current account or a verified Treasury interest credit, and the first uncovered statement day. Activating the shared schedule starts all journals already mapped to that schedule. During parallel operation with Salt Edge, use a separate validation journal or an isolated copy. The two providers have different transaction identifiers.
+
+To add another journal, choose **Map another bank journal**. This reuses the saved feed connection.
+
+For payments, reopen setup and select **Enable outgoing payments**. Use a distinct key for the same business with Accounts read and Transfers to counterparties write, and its signing PEM. Setup checks for a common account using read requests. The bank controls transfer authority and any required approvals. **Disable outgoing payments** removes the saved payment credential. Status lookup uses the feed key. Replacing the feed credential clears payment and webhook setup. Older host-file feed credentials still work. On upgrade, recreate any previously combined credential as a read-only key and explicitly opt in again before sending payments.
+
+### Feed modes in Settings
+
+Use a public HTTPS hostname routed to this Odoo database. In setup choose **Enable webhook delivery**, copy its callback URL and register a Revolut Business v2 webhook for `TransactionCreated` and `TransactionStateChanged`. Use a separate credential with webhook management permission to register it. Paste the returned webhook signing secret into Odoo and apply. After secret rotation, save the new secret here. To stop delivery, remove the subscription at Revolut and choose **Return to scheduled polling** in Odoo.
+
+Go to **Settings → Revolut Business** in the selected company. Choose **Scheduled polling** or **Webhook then retrieve**. Configure the current-account and Treasury schedules here. Their activation and intervals apply across the database; feed mode and credentials belong to the selected company.
+
+In webhook mode, a signed, timestamp-checked event queues the provider transaction ID and requests an immediate Odoo scheduled-action run independently of the polling interval. The HTTP response acknowledges queueing. The worker fetches the transaction with the company’s feed key and imports completed legs only for mapped accounts in the configured date range. Pending transactions and temporary failures are retried. Workers, bank availability and webhook delivery affect latency. Direct retrieval can read the notified business transaction before determining whether its legs belong to a mapped journal.
+
+An imported statement line is evidence of a completed bank transaction. Match the amount, currency and customer reference before using it for invoice reconciliation or order fulfilment. Repeated notifications and scheduled recovery use the same unique leg identifier. Keep scheduled recovery enabled to cover missed events. In webhook mode, current-account polling catches up after six quiet hours; Treasury recovery reads closed UTC days. Switching to scheduled polling stops event-based retrieval for the company. The connection wizard also supports removing the webhook secret.
+
+[Revolut webhook registration](https://developer.revolut.com/docs/guides/manage-accounts/webhooks/manage-webhooks) · [Signature verification](https://developer.revolut.com/docs/guides/manage-accounts/webhooks/verify-the-payload-signature)
+
+In Accounting, open each bank journal and select the **Revolut** tab. On the outgoing journal select **Current account**, enter its Revolut account ID and verify the currency. For each payee, verify the bank details in both systems before mapping the trusted Odoo bank account to its Revolut counterparty and destination account IDs. This release supports same-currency payments to existing counterparties.
+
+On a registered unsent manual payment, an Accounting administrator selects **Prepare Revolut payment**, checks the amount and recipient and selects **Send via Revolut** within one hour. **Check Revolut status** reads back the provider result. If submission is uncertain, investigate the original request ID before making any further payment. Check settlement through ordinary Odoo reconciliation.
+
+For a current-account feed, tick **Import current-account transactions** on the mapped journal and set **First day to import**. In **Settings → Revolut Business**, enable the current-account schedule. The interval defaults to 15 minutes and is shared by the opted-in journals. The action runs separately from the hourly Treasury import. Allow a full last day for the previous feed, reconcile its closing balance, then start the direct feed on the first uncovered UTC day. Avoid overlapping imports from another provider for the same journal.
+
+The feed tracks pending transaction IDs across runs and imports completed legs. Re-reading the same completed leg keeps its existing bank transaction. Fees and previously imported legs with conflicting amounts or dates require review.
+
+For Treasury, select **Treasury savings**, enter a verified interest transaction ID from a credit matched to the savings statement (or the account ID for a listed savings account), and choose the first day after the last reconciled import. Independently compare a known credited interest row and closing balance with the actual savings statement before activating the scheduled action. For a verified credit, the feed obtains and records the savings account ID from the positive transaction leg in the journal currency. A mismatch with an existing account binding stops the import. The feed reads closed UTC days, up to seven per hourly run. It creates signed bank transaction amounts using the completed date and the selected account leg. Pending items hold the cursor. Fees and a full 1,000-row day require review. The initial version does not detect later revisions to closed imported days. Reconcile against the monthly statement, including transfers previously entered by hand.
+
+## Customer consent and OAuth
+
+The current connector uses customer-owned Business API keys. Revolut documents the earlier Business API access-token flow as legacy. Its separate Open Banking API supports customer consent for regulated third-party providers. Before offering that option, confirm the production onboarding route for the intended countries, the certificate and registration requirements, and whether the authorised API covers Business GBP savings interest, transaction notifications and supplier payments. Use separate consents for account information and payment initiation. Keep partner credentials out of the distributed addon. No certified OAuth connection is included in this build.
+
+[Business API authentication](https://developer.revolut.com/docs/guides/manage-accounts/get-started/make-your-first-api-request) · [Open Banking production access](https://developer.revolut.com/docs/guides/build-banking-apps/introduction-to-the-open-banking-api/who-can-access-the-api)
+
+### Protecting the public callback
+
+The addon works on the existing public HTTPS address of your Odoo database. Webhook setup displays a company-specific callback URL with an unguessable final segment. Copy the whole URL to Revolut. Odoo also requires a fresh Revolut signature for each notification. The URL alone grants no access to bank data or payments.
+
+Existing subscriptions can continue using their previous URL after upgrade. To switch, open **Enable webhook delivery**, copy the new URL to the existing Revolut subscription and apply setup with its signing secret. Applying setup disables the old URL for that company. Changing the Odoo database name or rotating its database secret also changes the displayed URL. Scheduled polling needs no public callback.
+
+The addon accepts JSON POST deliveries up to 256 KiB. Unrecognised callback tokens and callbacks for companies in polling mode are rejected before opening the Revolut credential. On the new URL each Odoo worker allows an immediate burst of 100 correctly addressed requests per company, replenishing at 10 per second. Excess requests receive HTTP 429 with Retry-After before Odoo opens the signing credential. This limit operates independently in each worker and resets on restart. Customer proxy configuration is optional. Application checks run after the hosting platform has accepted the connection, so network bandwidth and worker availability still depend on the host.
+
+Version 20.0.0.6.0 validates the timestamp and signature-header format before loading the signing secret or consuming the body. It authenticates the raw body with HMAC before parsing the event. An identical authenticated payload receives HTTP 204 on retry, even after its original retrieval job has completed. A private per-company receipt holds the payload digest and receipt time. Odoo's scheduled cleanup removes receipts older than two days. Upgrade the module to initialise the receipt table.
