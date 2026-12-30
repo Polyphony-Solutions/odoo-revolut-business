@@ -1,6 +1,6 @@
 # Revolut Business for Odoo 20
 
-**Alpha — for testing only.** Install in a Sandbox or staging database. This release has not been qualified for production accounting or live outgoing payments.
+**Beta — for controlled testing with production data.** Use a read-only Revolut credential and a dedicated validation journal. Compare each import with the bank statement before using it for accounting. Keep outgoing payments disabled during the trial.
 
 Open-source integration for self-hosted Odoo 20 with the Accounting addon. Each business operates its own Revolut API connection. The app sends requests directly from its Odoo workers to Revolut. Installation leaves the Treasury scheduler inactive.
 

@@ -1,6 +1,6 @@
 # Revolut Business for Odoo 20
 
-**Alpha — for testing only.** Install in a Sandbox or staging database. This release has not been qualified for production accounting or live outgoing payments.
+**Beta — for controlled testing with production data.** Use a read-only Revolut credential and a dedicated validation journal. Compare each import with the bank statement before using it for accounting. Keep outgoing payments disabled during the trial.
 
 Polyphony Solutions maintains this independent integration for self-hosted Odoo Accounting. Import current-account and Treasury transactions by scheduled polling or signed webhook. Businesses use their own Revolut credentials. Outgoing payments require a separate opt-in.
 
