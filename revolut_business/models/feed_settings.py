@@ -9,10 +9,15 @@ def feed_mode(env, company):
     return config.get_str(parameter(company, 'mode'), default)
 
 
+def treasury_only(env, company):
+    return env['ir.config_parameter'].sudo().get_bool(parameter(company, 'treasury_only'))
+
+
 class FeedSettings(models.TransientModel):
     _inherit = 'res.config.settings'
 
     revolut_mode = fields.Selection([('cron', 'Scheduled polling'), ('webhook', 'Webhook then retrieve')])
+    revolut_treasury_only = fields.Boolean(string="Treasury feeds only")
     revolut_current_interval = fields.Integer(string='Current-account interval')
     revolut_treasury_interval = fields.Integer(string='Treasury interval')
     revolut_current_unit = fields.Selection(selection=lambda self: self.env['ir.cron']._fields['interval_type']._description_selection(self.env))
@@ -23,6 +28,7 @@ class FeedSettings(models.TransientModel):
     @api.model
     def get_values(self):
         values = super().get_values()
+        values['revolut_treasury_only'] = treasury_only(self.env, self.env.company.id)
         values['revolut_mode'] = feed_mode(self.env, self.env.company.id)
         for kind in ('current', 'treasury'):
             cron = self.env.ref('revolut_business.cron_revolut_' + kind)
@@ -41,6 +47,7 @@ class FeedSettings(models.TransientModel):
             if self.revolut_mode == 'webhook' and not params.get_str(parameter(company, 'webhook')):
                 raise UserError(_('Configure a webhook signing secret before selecting webhook delivery.'))
             params.set_str(parameter(company, 'mode'), self.revolut_mode)
+        params.set_bool(parameter(company, 'treasury_only'), self.revolut_treasury_only)
         for kind in ('current', 'treasury'):
             prefix = 'revolut_' + kind
             unit = self[prefix+'_unit']

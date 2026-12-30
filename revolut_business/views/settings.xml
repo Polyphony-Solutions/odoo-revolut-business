@@ -10,6 +10,9 @@
                         <setting string="Feed mode" company_dependent="1" help="Webhook mode queues an immediate retrieval. Odoo imports completed transactions from Revolut into mapped journals.">
                             <field name="revolut_mode" widget="radio"/>
                         </setting>
+                        <setting string="Treasury feeds only" company_dependent="1" help="Limit automatic bank reads to mapped savings accounts. Signed notifications trigger an account-filtered read. Current-account imports are paused for this company.">
+                            <field name="revolut_treasury_only"/>
+                        </setting>
                         <setting string="Bank connection" help="Manage feed credentials, journal mappings, webhook signing and outgoing payment permissions.">
                             <button name="%(action_connect)d" type="action" string="Open connection setup" class="btn-link"/>
                         </setting>

@@ -8,7 +8,7 @@ from requests import RequestException
 
 from ..client import call
 from ..vault import configuration
-from .feed_settings import feed_mode
+from .feed_settings import feed_mode, treasury_only
 
 _logger = logging.getLogger(__name__)
 
@@ -37,10 +37,44 @@ class RevolutEvent(models.Model):
         self.invalidate_model(['next_check'], flush=False)
         self.env.ref('revolut_business.cron_revolut_events').sudo()._trigger(coalesce=1)
 
-    def _retrieve(self):
+    def _retrieve_treasury(self, pages):
+        company = self.company_id
+        journals = self.env['account.journal'].search([
+            ('company_id', '=', company.id), ('revolut_usage', '=', 'savings')])
+        today = fields.Datetime.now().date()
+        pending = False
+        for journal in journals:
+            account = journal.revolut_account
+            if not account or not journal.revolut_first_day:
+                raise UserError('Complete Treasury journal mapping before retrieving transactions.')
+            start = max(journal.revolut_first_day, today - timedelta(days=1))
+            if start > today:
+                continue
+            if journal.id not in pages:
+                rows = call(configuration(self.env, company.id), 'GET', 'transactions',
+                            params={'account': account, 'from': start.isoformat(), 'count': 1000})
+                if not isinstance(rows, list) or len(rows) >= 1000:
+                    raise UserError('Incomplete Treasury webhook lookup. Review the account feed.')
+                pages[journal.id] = {tx['id']: tx for tx in rows}
+            tx = pages[journal.id].get(self.transaction)
+            if tx is None or tx['state'] in ('declined', 'failed', 'reverted'):
+                continue
+            if tx['state'] in ('created', 'pending'):
+                pending = True
+                continue
+            if tx['state'] != 'completed':
+                raise ValueError('Unknown Treasury transaction state')
+            currency = (journal.currency_id or company.currency_id).name
+            self.env['account.bank.statement.line'].with_company(company)._import_completed(
+                journal, tx, account, currency)
+        return not pending
+
+    def _retrieve(self, pages):
         company = self.company_id
         if feed_mode(self.env, company.id) != 'webhook':
             return True
+        if treasury_only(self.env, company.id):
+            return self._retrieve_treasury(pages)
         journals = self.env['account.journal'].search([
             ('company_id', '=', company.id), ('revolut_account', '!=', False),
             '|', ('revolut_current_feed', '=', True), ('revolut_usage', '=', 'savings')])
@@ -69,10 +103,11 @@ class RevolutEvent(models.Model):
     def _cron_retrieve(self):
         now = fields.Datetime.now()
         events = self.sudo().search([('next_check', '<=', now)], limit=51)
+        pages = {}
         for event in events[:50]:
             try:
                 with self.env.cr.savepoint():
-                    done = event._retrieve()
+                    done = event._retrieve(pages)
             except (ValueError, KeyError, RequestException, OSError, UserError):
                 _logger.warning('Revolut retrieval needs retry for queue record %s', event.id)
                 done = False

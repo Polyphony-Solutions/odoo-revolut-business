@@ -6,7 +6,7 @@ from uuid import UUID, uuid4
 from odoo import _, api, fields, models
 from odoo.exceptions import AccessError, UserError
 
-from .feed_settings import feed_mode
+from .feed_settings import feed_mode, treasury_only
 from ..client import call
 from ..treasury import statement_values
 
@@ -138,7 +138,12 @@ class TreasuryLine(models.Model):
     def _sync_journal(self, journal):
         cfg = configuration(self.env, journal.company_id.id)
         currency = (journal.currency_id or journal.company_id.currency_id).name
-        account = self._treasury_account(journal, cfg, currency)
+        if treasury_only(self.env, journal.company_id.id):
+            account = journal.revolut_account
+            if not account:
+                raise UserError(_("Verify and map the Treasury account before starting its feed."))
+        else:
+            account = self._treasury_account(journal, cfg, currency)
         cutover = journal.revolut_first_day
         settings = self.env["ir.config_parameter"].sudo()
         key = f"revolut_business.next_day.{journal.id}.{account}.{cutover}"
@@ -196,7 +201,8 @@ class TreasuryLine(models.Model):
     def _cron_revolut_current(self):
         journals = self.env["account.journal"].search([("revolut_current_feed", "=", True)])
         for journal in journals:
-            self.with_company(journal.company_id)._sync_current(journal)
+            if not treasury_only(self.env, journal.company_id.id):
+                self.with_company(journal.company_id)._sync_current(journal)
 
     def _sync_current(self, journal):
         account = journal.revolut_account
