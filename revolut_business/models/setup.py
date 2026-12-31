@@ -60,7 +60,7 @@ class Beneficiary(models.Model):
             bank = self.env["res.partner.bank"].browse(vals["bank_id"])
             if not bank.allow_out_payment:
                 raise ValidationError(_("Trust and verify this beneficiary account first."))
-            vals["verified_number"] = bank.sanitized_acc_number
+            vals["verified_number"] = bank.sanitized_account_number
         return super().create(vals_list)
 
     def write(self, vals):

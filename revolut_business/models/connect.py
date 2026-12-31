@@ -13,7 +13,7 @@ class Connect(models.TransientModel):
 
     company_id = fields.Many2one("res.company", required=True, default=lambda self: self.env.company)
     purpose = fields.Selection([("feed", "Connect read-only feeds"), ("map", "Map another bank journal"),
-                                ("payment", "Enable outgoing payments"),
+                                ("draft", "Enable payment drafts"), ("payment", "Enable direct outgoing payments"),
                                 ("disable", "Disable outgoing payments"), ("webhook", "Enable webhook delivery"),
                                 ("poll", "Return to scheduled polling")], required=True, default="feed")
     webhook_url = fields.Char(compute="_compute_url")
@@ -84,6 +84,8 @@ class Connect(models.TransientModel):
             action = self._mapping_action(accounts)
             self.unlink()
             return action
+        if purpose == "disable":
+            params.set_str(parameter(company, "draft"), False)
         if purpose in ("disable", "poll"):
             params.set_str(parameter(company, "payment" if purpose == "disable" else "webhook"), False)
         else:
@@ -93,10 +95,17 @@ class Connect(models.TransientModel):
             data = decode(profile, self.sealed)
             if (data["company"], data["environment"], data["purpose"]) != (company, profile["environment"], purpose):
                 raise UserError(_("Re-enter the credential for this operation."))
-            if purpose in ("feed", "payment"):
+            if purpose in ("feed", "payment", "draft"):
                 try:
                     accounts = call(data, "GET", "accounts")
-                    if purpose == "payment":
+                    if purpose == "draft":
+                        funding = self.env["account.journal"].sudo().search([
+                            ("company_id", "=", company), ("revolut_usage", "=", "funding")])
+                        if not {a["id"] for a in accounts}.intersection(funding.mapped("revolut_account")):
+                            raise UserError(_("Map the funding journal to an account visible to the draft key first."))
+                        if data["api_key"] == configuration(self.env, company)["api_key"]:
+                            raise UserError(_("Use a dedicated draft key."))
+                    elif purpose == "payment":
                         feed_config = configuration(self.env, company)
                         if data["api_key"] == feed_config["api_key"]:
                             raise UserError(_("Create a separate payment credential in Revolut."))
@@ -108,8 +117,10 @@ class Connect(models.TransientModel):
                 except (OSError, ValueError, KeyError, TypeError):
                     raise UserError(_("Revolut could not verify read access. Check the environment, key and permissions.")) from None
             if purpose == "feed":
-                for previous in ("payment", "webhook"):
+                for previous in ("payment", "draft", "webhook"):
                     params.set_str(parameter(company, previous), False)
+            if purpose in ("payment", "draft"):
+                params.set_str(parameter(company, "draft" if purpose == "payment" else "payment"), False)
             params.set_str(parameter(company, purpose), self.sealed)
         if purpose == "webhook":
             params.set_str(parameter(company, "private_callback"), "1")

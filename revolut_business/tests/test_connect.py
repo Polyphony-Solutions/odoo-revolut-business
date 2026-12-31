@@ -70,7 +70,17 @@ class TestSetup(TransactionCase):
                 configuration(env, company, "payment")
             apply("payment", "payment-fixture")
             self.assertEqual(configuration(env, company, "payment")["api_key"], "payment-fixture")
+            journal = env["account.journal"].search([("type", "=", "bank"), ("company_id", "=", company)], limit=1)
+            if not journal:
+                journal = env["account.journal"].create({"name": "Draft funding", "code": "DFT", "type": "bank"})
+            journal.write({"revolut_usage": "funding", "revolut_account": account})
+            apply("draft", "draft-fixture")
+            self.assertEqual(configuration(env, company, "draft")["api_key"], "draft-fixture")
+            with self.assertRaises(UserError):
+                configuration(env, company, "payment")
             apply("disable")
+            with self.assertRaises(UserError):
+                configuration(env, company, "draft")
             with self.assertRaises(UserError):
                 configuration(env, company, "payment")
             self.assertTrue(all(c.args[1] == "GET" for c in provider.call_args_list))

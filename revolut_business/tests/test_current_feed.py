@@ -81,3 +81,69 @@ class TestCurrentFeed(AccountTestInvoicingCommon):
             self.assertEqual(mapping.action_map()["res_id"], journal.id)
             self.assertTrue(journal.revolut_current_feed)
             self.assertEqual(journal.revolut_account, account)
+
+    def test_draft_is_reserved_once_and_never_marked_sent(self):
+        from odoo.exceptions import UserError
+        from ..client import call
+
+        journal = self.company_data["default_journal_bank"]
+        payment = self.env["account.payment"].sudo().create({
+            "journal_id": journal.id, "payment_type": "outbound",
+            "partner_type": "supplier", "partner_id": self.partner_a.id, "amount": 1,
+        })
+        cfg = {"purpose": "draft"}
+        data = {"amount": 1, "currency": "EUR", "account_id": str(uuid4()),
+                "receiver": {"counterparty_id": str(uuid4())}, "reference": "QA"}
+        with self.assertRaises(ValueError):
+            call(cfg, "POST", "pay", payload=data)
+        original_state = payment.state
+        with patch.object(integration, "configuration", return_value=cfg), patch.object(
+                type(payment), "_payload", side_effect=lambda rid, **kw: dict(data, request_id=rid)), patch.object(
+                integration, "call", return_value={"id": "123"}) as provider:
+            payment.action_revolut_draft()
+            provider.assert_not_called()
+            with self.assertRaises(UserError):
+                payment.action_revolut_draft()
+            payment._submit_reserved_draft(payment.revolut_request)
+            payment._submit_reserved_draft(payment.revolut_request)
+            provider.assert_called_once_with(cfg, "POST", "payment-drafts",
+                payload={"title": f"Odoo {payment.revolut_request}", "payments": [data]})
+            self.assertEqual(payment.revolut_draft_id, "123")
+            self.assertFalse(payment.is_sent)
+            self.assertEqual(payment.state, original_state)
+            with self.assertRaises(UserError):
+                payment.action_revolut_send()
+            # A new payment whose provider response was lost stays reserved.
+            other = payment.copy()
+            other.action_revolut_draft()
+            provider.side_effect = TimeoutError()
+            other._submit_reserved_draft(other.revolut_request)
+            self.assertEqual(other.revolut_state, "draft_check_required")
+            with self.assertRaises(UserError):
+                other.action_revolut_draft()
+
+    def test_registered_supplier_draft_uses_verified_beneficiary(self):
+        journal = self.company_data["default_journal_bank"].sudo()
+        funding, counterparty, destination = [str(uuid4()) for _ in range(3)]
+        journal.write({"revolut_usage": "funding", "revolut_account": funding})
+        bank = self.env["res.partner.bank"].sudo().create({
+            "partner_id": self.partner_a.id, "account_number": "DRAFTTEST0001", "allow_out_payment": True})
+        self.env["revolut.beneficiary"].sudo().create({
+            "journal_id": journal.id, "bank_id": bank.id, "counterparty_id": counterparty,
+            "destination_id": destination})
+        payment = self.env["account.payment"].sudo().create({
+            "journal_id": journal.id, "payment_type": "outbound", "partner_type": "supplier",
+            "partner_id": self.partner_a.id, "partner_bank_id": bank.id, "amount": 12.50,
+            "payment_method_line_id": journal.outbound_payment_method_line_ids.filtered(
+                lambda line: line.code == "manual")[:1].id})
+        payment.action_post()
+        original_state = payment.state
+        with patch.object(integration, "configuration", return_value={"purpose": "draft"}), patch.object(
+                integration, "call", return_value={"id": str(uuid4())}) as provider:
+            payment.action_revolut_draft()
+            payment._submit_reserved_draft(payment.revolut_request)
+            sent, = provider.call_args.kwargs["payload"]["payments"]
+            self.assertEqual(sent["receiver"], {"counterparty_id": counterparty, "account_id": destination})
+            self.assertEqual((sent["account_id"], sent["amount"]), (funding, 12.50))
+            self.assertEqual(payment.state, original_state)
+            self.assertFalse(payment.is_sent)
