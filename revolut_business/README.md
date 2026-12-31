@@ -1,8 +1,10 @@
 # Revolut Business for Odoo 20
 
-**Beta — for controlled testing with production data.** Use a read-only Revolut credential and a dedicated validation journal. Compare each import with the bank statement before using it for accounting. Keep outgoing payments disabled during the trial.
+**Beta — for controlled testing with production data.** Use a read-only Revolut credential and a dedicated validation journal. Compare each import with the bank statement before using it for accounting. For a draft-only trial, grant Payment drafts write and keep direct transfers disabled.
 
 Open-source integration for self-hosted Odoo 20 with the Accounting addon. Each business operates its own Revolut API connection. The app sends requests directly from its Odoo workers to Revolut. Installation leaves the Treasury scheduler inactive.
+
+[On-premises setup, cutover, security and operating SOP](ON-PREM-SOP.md)
 
 ## Configure a company
 
@@ -41,7 +43,7 @@ Go to **Settings → Revolut Business** in the selected company. Choose **Schedu
 
 In webhook mode, a signed, timestamp-checked event queues the provider transaction ID and requests an immediate Odoo scheduled-action run independently of the polling interval. The HTTP response acknowledges queueing. The worker fetches the transaction with the company’s feed key and imports completed legs only for mapped accounts in the configured date range. Pending transactions and temporary failures are retried. Workers, bank availability and webhook delivery affect latency. For a Treasury-only connection select **Treasury feeds only** under **Settings → Revolut Business**. The native signed callback then looks up the notified ID only in account-filtered transaction lists for the company’s mapped savings journals. The worker shares a lookup per journal across its batch. Unrelated notifications create no statement line. Map only the authorised accounts and currencies. Mixed/current-account delivery continues to use direct transaction retrieval.
 
-Enable the Treasury recovery schedule and set it to **1 day** for an independent missed-delivery check. Webhook reads cover today and the previous UTC day. The daily job follows its own closed-day cursor from the first uncovered day, including older notifications and late completions on pending days. Both paths use the same statement-line identity. A full 1,000-row result requires review. The schedule is shared across mapped Treasury journals in the database.
+For the date-only legacy configuration, enable the Treasury recovery schedule and set it to **1 day** for an independent missed-delivery check. Webhook reads cover today and the previous UTC day. The daily job follows its own closed-day cursor from the first uncovered day, including older notifications and late completions on pending days. Both paths use the same statement-line identity. A full 1,000-row result requires review. The schedule is shared across mapped Treasury journals in the database.
 
 An imported statement line is evidence of a completed bank transaction. Match the amount, currency and customer reference before using it for invoice reconciliation or order fulfilment. Repeated notifications and scheduled recovery use the same unique leg identifier. Keep scheduled recovery enabled to cover missed events. In webhook mode, current-account polling catches up after six quiet hours; Treasury recovery reads closed UTC days. Switching to scheduled polling stops event-based retrieval for the company. The connection wizard also supports removing the webhook secret.
 

@@ -57,7 +57,7 @@ class RevolutEvent(models.Model):
                     raise UserError('Incomplete Treasury webhook lookup. Review the account feed.')
                 pages[journal.id] = {tx['id']: tx for tx in rows}
             tx = pages[journal.id].get(self.transaction)
-            if tx is None or tx['state'] in ('declined', 'failed', 'reverted'):
+            if tx is None or not journal._revolut_eligible(tx) or tx['state'] in ('declined', 'failed', 'reverted'):
                 continue
             if tx['state'] in ('created', 'pending'):
                 pending = True
