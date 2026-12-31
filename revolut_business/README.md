@@ -29,7 +29,9 @@ In the appropriate Odoo company, a Settings administrator with Accounting access
 
 To add another journal, choose **Map another bank journal**. This reuses the saved feed connection.
 
-For payments, reopen setup and select **Enable outgoing payments**. Use a distinct key for the same business with Accounts read and Transfers to counterparties write, and its signing PEM. Setup checks for a common account using read requests. The bank controls transfer authority and any required approvals. **Disable outgoing payments** removes the saved payment credential. Status lookup uses the feed key. Replacing the feed credential clears payment and webhook setup. Older host-file feed credentials still work. On upgrade, recreate any previously combined credential as a read-only key and explicitly opt in again before sending payments.
+For draft payments, map a trusted funding journal and beneficiary as described below. Select **Enable payment drafts** and use an account-scoped key with Accounts read and Payment drafts write. Select **Prepare in Revolut** on a registered outgoing manual payment. Review the draft under **Transfers → Draft** in Revolut. The draft action records the bank ID and leaves the Odoo payment unsent. If the outcome is uncertain, find the draft by its Odoo request ID before proceeding. Enabling drafts replaces any stored direct-payment key. Disabling outgoing payments removes both modes.
+
+For direct payments, reopen setup and select **Enable direct outgoing payments**. Use a distinct key for the same business with Accounts read and Transfers to counterparties write, and its signing PEM. Setup checks for a common account using read requests. The bank controls transfer authority and any required approvals. **Disable outgoing payments** removes the saved payment credential. Status lookup uses the feed key. Replacing the feed credential clears payment and webhook setup. Older host-file feed credentials still work. On upgrade, recreate any previously combined credential as a read-only key and explicitly opt in again before sending payments.
 
 ### Feed modes in Settings
 

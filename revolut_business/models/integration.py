@@ -22,6 +22,14 @@ class Payment(models.Model):
     revolut_prepared = fields.Datetime(copy=False, readonly=True)
     revolut_payload = fields.Json(copy=False, readonly=True, groups="base.group_system")
 
+    revolut_draft_id = fields.Char(string="Revolut draft ID", copy=False, readonly=True)
+    revolut_draft_enabled = fields.Boolean(compute="_compute_draft_enabled", groups="account.group_account_manager")
+
+    def _compute_draft_enabled(self):
+        params = self.env["ir.config_parameter"].sudo()
+        for payment in self:
+            payment.revolut_draft_enabled = bool(params.get_str(parameter(payment.company_id.id, "draft")))
+
     def _check_protected(self, vals):
         if any(field.startswith("revolut_") for field in vals):
             raise AccessError(_("Revolut records can only be updated by a payment action."))
@@ -62,13 +70,54 @@ class Payment(models.Model):
         recipient = journal.revolut_beneficiaries.filtered(lambda item: item.bank_id == bank)
         if (journal.revolut_usage != "funding" or not recipient
                 or (journal.currency_id or self.company_id.currency_id) != self.currency_id
-                or recipient.verified_number != bank.sanitized_acc_number):
+                or recipient.verified_number != bank.sanitized_account_number):
             raise UserError(_("Verify the funding currency and beneficiary bank mapping."))
         return {"request_id": request_id, "account_id": journal.revolut_account,
                 "receiver": {"counterparty_id": str(UUID(recipient.counterparty_id)),
                              "account_id": str(UUID(recipient.destination_id))},
                 "amount": self.currency_id.round(self.amount), "currency": self.currency_id.name,
                 "reference": self.memo or self.name}
+
+    def action_revolut_draft(self):
+        self._authorise("draft")
+        if self.revolut_request:
+            raise UserError(_("A Revolut instruction already exists. Check its recorded status."))
+        request_id = str(uuid4())
+        payment = self._payload(request_id)
+        del payment["request_id"]
+        payload = {"title": f"Odoo {request_id}", "payments": [payment]}
+        self._record_result({"revolut_request": request_id, "revolut_state": "draft_check_required",
+                             "revolut_prepared": fields.Datetime.now(), "revolut_payload": payload})
+        # Commit the unique local claim before the bank call. The draft API provides
+        # no idempotency key. An interrupted callback must never replay the POST.
+        registry, uid, payment_id = self.env.registry, self.env.uid, self.id
+        company_id = self.company_id.id
+
+        @self.env.cr.postcommit.add
+        def create_draft():
+            with registry.cursor() as cr:
+                env = api.Environment(cr, uid, {"allowed_company_ids": [company_id]})
+                env["account.payment"].browse(payment_id)._submit_reserved_draft(request_id)
+
+    def _submit_reserved_draft(self, request_id):
+        cfg = self._authorise("draft")
+        if self.revolut_state != "draft_check_required" or self.revolut_request != request_id:
+            return
+        payload = self.sudo().revolut_payload
+        current = self._payload(request_id)
+        del current["request_id"]
+        if current != payload["payments"][0]:
+            return
+        try:
+            result = call(cfg, "POST", "payment-drafts", payload=payload)
+            draft_id = result["id"]
+            if not isinstance(draft_id, str) or not draft_id.strip():
+                raise ValueError("Missing draft ID")
+        except (OSError, ValueError, TypeError, KeyError):
+            self.message_post(body=_("Check Revolut drafts for the recorded Odoo request before taking further action."))
+            return
+        self._record_result({"revolut_draft_id": draft_id, "revolut_state": "awaiting_submission_in_revolut"})
+        self.message_post(body=_("Draft created. Review the beneficiary, amount and currency in Revolut Business."))
 
     def action_revolut_prepare(self):
         self._authorise()
@@ -103,6 +152,8 @@ class Payment(models.Model):
 
     def action_revolut_refresh(self):
         cfg = self._authorise("feed")
+        if self.revolut_state in ("draft_check_required", "awaiting_submission_in_revolut"):
+            raise UserError(_("Review this draft in Revolut Business."))
         if not self.revolut_request:
             raise UserError(_("Prepare the payment first."))
         if self.revolut_transaction:

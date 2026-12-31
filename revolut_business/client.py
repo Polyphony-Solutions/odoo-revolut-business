@@ -14,7 +14,8 @@ def signature(key, timestamp, request):
 
 
 def call(config, method, path, *, params=None, payload=None):
-    if method != "GET" and (config.get("purpose") != "payment" or method != "POST" or path != "pay"):
+    write_path = {"draft": "payment-drafts", "payment": "pay"}.get(config.get("purpose"))
+    if method != "GET" and (method != "POST" or path != write_path):
         raise ValueError("This credential cannot perform the requested operation.")
     host = {"sandbox": "sandbox-b2b.revolut.com", "production": "b2b.revolut.com"}[config["environment"]]
     headers = {"Authorization": "Bearer " + config["api_key"]}
