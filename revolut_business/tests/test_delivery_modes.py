@@ -17,6 +17,47 @@ from ..vault import callback_token, parameter
 
 @tagged("post_install", "-at_install")
 class TestDeliveryModes(AccountTestInvoicingCommon):
+    def test_split_event_reads_each_journal_with_its_own_key(self):
+        bank = self.company_data["default_journal_bank"].sudo()
+        company = bank.company_id
+        today = fields.Date.today()
+        bank.write({"revolut_usage": "funding", "revolut_account": str(uuid4()),
+                    "revolut_first_day": today, "revolut_current_feed": True})
+        savings = bank.copy({"name": "Savings", "code": "RSAV", "revolut_usage": "savings",
+                             "revolut_account": str(uuid4()), "revolut_first_day": today})
+        params = self.env["ir.config_parameter"].sudo()
+        params.set_str(parameter(company.id, "mode"), "webhook")
+        params.set_str(parameter(company.id, "treasury"), "separate")
+        queued = self.env["revolut.business.event"].sudo().create({
+            "company_id": company.id, "transaction": str(uuid4())})
+        with patch.object(event, "configuration", side_effect=lambda env, cid, purpose: purpose), patch.object(
+                event, "call", return_value=[]) as reads:
+            self.assertTrue(queued._retrieve({}))
+            self.assertEqual({(c.args[0], c.kwargs["params"]["account"]) for c in reads.call_args_list},
+                             {("feed", bank.revolut_account), ("treasury", savings.revolut_account)})
+            self.assertTrue(all(c.args[1:] == ("GET", "transactions") for c in reads.call_args_list))
+
+    def test_healthy_quiet_current_feed_requires_fresh_coverage(self):
+        from tempfile import NamedTemporaryFile
+        journal = self.company_data["default_journal_bank"].sudo()
+        now = fields.Datetime.now()
+        account = str(uuid4())
+        journal.write({"revolut_usage": "funding", "revolut_current_feed": True,
+                       "revolut_first_day": now.date(), "revolut_account": account})
+        cron = self.env.ref("revolut_business.cron_revolut_current").sudo()
+        cron.write({"active": True, "lastcall": now})
+        params = self.env["ir.config_parameter"].sudo()
+        key = f"revolut_business.current.{journal.id}.{account}.{now.date()}"
+        with NamedTemporaryFile() as f, patch.dict(os.environ, ODOO_REVOLUT_CONFIG=f.name):
+            self.assertFalse(journal._revolut_feed_healthy())
+            params.set_str(key, json.dumps({"cursor": now.isoformat()}))
+            self.assertTrue(journal._revolut_feed_healthy())
+            cron.failure_count = 1
+            self.assertFalse(journal._revolut_feed_healthy())
+            cron.failure_count = 0
+            params.set_str(key, json.dumps({"cursor": (now - timedelta(hours=2)).isoformat()}))
+            self.assertFalse(journal._revolut_feed_healthy())
+
     def test_settings_round_trip(self):
         env = self.env
         settings = env['res.config.settings'].sudo()

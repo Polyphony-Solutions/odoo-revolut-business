@@ -4,7 +4,7 @@ from odoo import _, api, fields, models
 from odoo.exceptions import AccessError, UserError
 
 from ..client import call
-from ..vault import callback_token, cipher, configuration, decode, host_profile, parameter
+from ..vault import callback_token, cipher, configuration, decode, host_profile, parameter, treasury_purpose
 
 
 class Connect(models.TransientModel):
@@ -13,7 +13,7 @@ class Connect(models.TransientModel):
 
     company_id = fields.Many2one("res.company", required=True, default=lambda self: self.env.company)
     purpose = fields.Selection([("feed", "Connect read-only feeds"), ("map", "Map another bank journal"),
-                                ("draft", "Enable payment drafts"), ("payment", "Enable direct outgoing payments"),
+                                ("treasury", "Connect separate Treasury feed"), ("draft", "Enable payment drafts"), ("payment", "Enable direct outgoing payments"),
                                 ("disable", "Disable outgoing payments"), ("webhook", "Enable webhook delivery"),
                                 ("poll", "Return to scheduled polling")], required=True, default="feed")
     webhook_url = fields.Char(compute="_compute_url")
@@ -95,6 +95,16 @@ class Connect(models.TransientModel):
             data = decode(profile, self.sealed)
             if (data["company"], data["environment"], data["purpose"]) != (company, profile["environment"], purpose):
                 raise UserError(_("Re-enter the credential for this operation."))
+            if purpose == "treasury":
+                journals = self.env["account.journal"].sudo().search([
+                    ("company_id", "=", company), ("revolut_usage", "=", "savings")])
+                if not journals or any(not j.revolut_account for j in journals):
+                    raise UserError(_("Map the verified Treasury account on its bank journal first."))
+                for journal in journals:
+                    rows = call(data, "GET", "transactions", params={"account": journal.revolut_account, "count": 1})
+                    if not isinstance(rows, list) or any(not any(
+                            leg.get("account_id") == journal.revolut_account for leg in tx["legs"]) for tx in rows):
+                        raise UserError(_("Revolut did not return the mapped Treasury account."))
             if purpose in ("feed", "payment", "draft"):
                 try:
                     accounts = call(data, "GET", "accounts")
@@ -158,7 +168,8 @@ class JournalMapping(models.TransientModel):
             raise UserError(_("Review this existing mapping on the journal's Revolut tab."))
         if self.usage == "funding" and self.choice_id.mapping_id != self:
             raise UserError(_("Choose a current account from this connection."))
-        cfg = configuration(self.env, journal.company_id.id)
+        purpose = treasury_purpose(self.env, journal.company_id.id) if self.usage == "savings" else "feed"
+        cfg = configuration(self.env, journal.company_id.id, purpose)
         currency = (journal.currency_id or journal.company_id.currency_id).name
         if self.usage == "funding":
             accounts = call(cfg, "GET", "accounts", params={"account_type": "current"})

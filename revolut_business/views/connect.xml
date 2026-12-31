@@ -5,6 +5,7 @@
             <form string="Set up Revolut Business">
                 <group><field name="company_id" readonly="1"/><field name="purpose"/></group>
                 <p invisible="purpose != 'feed'">Create a Business API key with Accounts and Transactions read permissions. Next, choose the matching bank journal and its first import day. Reconnecting a feed clears its payment and webhook credentials.</p>
+                <p invisible="purpose != 'treasury'">Use the separate read-only key for the mapped savings account. Scheduled and webhook reads use this key for Treasury.</p>
                 <p invisible="purpose != 'draft'">Map the current funding account on its bank journal first. Use a separate key scoped to that account with Accounts read and Payment drafts write. Release drafts in Revolut Business.</p>
                 <p invisible="purpose != 'payment'">Use a separate key for this business with Accounts read and Transfers to counterparties write permissions. Saving enables Accounting administrators to prepare and send payments.</p>
                 <p invisible="purpose != 'webhook'">Copy the full callback URL, including its final segment. For an existing subscription, update its URL in Revolut before applying this setup. Register TransactionCreated and TransactionStateChanged with the HTTPS callback URL shown below. Enter the webhook signing secret below.</p>

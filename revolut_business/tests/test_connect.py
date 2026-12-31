@@ -74,6 +74,14 @@ class TestSetup(TransactionCase):
             if not journal:
                 journal = env["account.journal"].create({"name": "Draft funding", "code": "DFT", "type": "bank"})
             journal.write({"revolut_usage": "funding", "revolut_account": account})
+            savings = journal.copy({"name": "Treasury", "code": "TQA", "revolut_usage": "savings",
+                                    "revolut_account": str(uuid4()), "revolut_first_day": "2026-01-01"})
+            provider.return_value = []
+            apply("treasury", "savings-fixture")
+            self.assertEqual(configuration(env, company, "treasury")["api_key"], "savings-fixture")
+            self.assertEqual(configuration(env, company)["api_key"], "read-fixture")
+            self.assertEqual(provider.call_args.kwargs["params"]["account"], savings.revolut_account)
+            provider.return_value = [{"id": account}]
             apply("draft", "draft-fixture")
             self.assertEqual(configuration(env, company, "draft")["api_key"], "draft-fixture")
             with self.assertRaises(UserError):
