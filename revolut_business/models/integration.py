@@ -10,7 +10,7 @@ from ..client import call
 from ..treasury import statement_values
 
 
-from ..vault import config_path, configuration, parameter
+from ..vault import config_path, configuration, parameter, treasury_purpose
 
 
 class Payment(models.Model):
@@ -186,9 +186,10 @@ class TreasuryLine(models.Model):
             self.with_company(journal.company_id)._sync_journal(journal)
 
     def _sync_journal(self, journal):
-        cfg = configuration(self.env, journal.company_id.id)
+        purpose = treasury_purpose(self.env, journal.company_id.id)
+        cfg = configuration(self.env, journal.company_id.id, purpose)
         currency = (journal.currency_id or journal.company_id.currency_id).name
-        if treasury_only(self.env, journal.company_id.id):
+        if purpose == "treasury" or treasury_only(self.env, journal.company_id.id):
             account = journal.revolut_account
             if not account:
                 raise UserError(_("Verify and map the Treasury account before starting its feed."))

@@ -1,7 +1,13 @@
+import json
+from datetime import timedelta
+from dateutil.relativedelta import relativedelta
 from uuid import UUID
 
+from ..vault import parameter, treasury_purpose, config_path
+from .feed_settings import treasury_only, feed_mode
+
 from odoo import _, api, fields, models
-from odoo.exceptions import ValidationError
+from odoo.exceptions import UserError, ValidationError
 
 
 class Journal(models.Model):
@@ -19,6 +25,72 @@ class Journal(models.Model):
     revolut_first_day = fields.Date(string="First day to import", groups="account.group_account_manager", copy=False)
     revolut_beneficiaries = fields.One2many("revolut.beneficiary", "journal_id", groups="account.group_account_manager")
     _unique_account = models.Constraint("UNIQUE(company_id, revolut_account)", "This Revolut account already has a journal.")
+
+    def _revolut_feed_healthy(self):
+        self.ensure_one()
+        if not (self.revolut_account and self.revolut_first_day):
+            return False
+        try:
+            path = config_path()
+            if not path or not path.is_file():
+                return False
+        except (OSError, UserError):
+            return False
+        company = self.company_id.id
+        treasury = self.revolut_usage == "savings"
+        if not treasury and (not self.revolut_current_feed or treasury_only(self.env, company)):
+            return False
+        kind = "treasury" if treasury else "current"
+        cron = self.env.ref("revolut_business.cron_revolut_" + kind).sudo()
+        if not cron.active or cron.failure_count or not cron.lastcall:
+            return False
+        suffix = f"{self.id}.{self.revolut_account}.{self.revolut_first_day}"
+        prefix = "next_day" if treasury else "current"
+        params = self.env["ir.config_parameter"].sudo()
+        cursor = params.search([("key", "=", f"revolut_business.{prefix}.{suffix}")], limit=1)
+        if not cursor:
+            return False
+        purpose = treasury_purpose(self.env, company) if treasury else "feed"
+        credential = params.search([("key", "=", parameter(company, purpose))], limit=1)
+        if credential and credential.write_date > cursor.write_date:
+            return False
+        now = fields.Datetime.now()
+        interval = relativedelta(**{cron.interval_type: cron.interval_number})
+        grace = timedelta(minutes=5)
+        if now > cron.lastcall + interval + grace:
+            return False
+        webhook = feed_mode(self.env, company) == "webhook"
+        if webhook:
+            worker = self.env.ref("revolut_business.cron_revolut_events").sudo()
+            failed_events = self.env["revolut.business.event"].sudo().search_count([
+                ("company_id", "=", company), ("retrieval_failed", "=", True)], limit=1)
+            if not worker.active or worker.failure_count or failed_events:
+                return False
+        if treasury:
+            # A daily run covers closed UTC days. Require a successful bank read
+            # and coverage through the preceding run, including empty days.
+            try:
+                day = fields.Date.to_date(cursor.value)
+            except (TypeError, ValueError):
+                return False
+            valid_until = max(cursor.write_date + interval, cursor.write_date + timedelta(days=1))
+            return bool(day and cron.lastcall.date() <= day <= now.date() and now <= valid_until + grace)
+        try:
+            stamp = fields.Datetime.to_datetime(json.loads(cursor.value)["cursor"].replace("T", " "))
+        except (AttributeError, KeyError, TypeError, ValueError):
+            return False
+        if not stamp:
+            return False
+        idle = timedelta(hours=6) if webhook else timedelta()
+        return stamp <= now <= stamp + idle + interval + grace
+
+    def _get_journal_dashboard_data_batched(self):
+        dashboard = super()._get_journal_dashboard_data_batched()
+        for journal in self:
+            data = dashboard[journal.id]
+            if data.get("display_connect_bank_in_dashboard") and journal.sudo()._revolut_feed_healthy():
+                data["display_connect_bank_in_dashboard"] = False
+        return dashboard
 
     @api.constrains("type", "revolut_account", "revolut_first_day", "revolut_usage", "revolut_current_feed", "revolut_interest_transaction")
     def _check_revolut(self):

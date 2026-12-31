@@ -7,7 +7,7 @@ from odoo.exceptions import UserError
 from requests import RequestException
 
 from ..client import call
-from ..vault import configuration
+from ..vault import configuration, treasury_purpose
 from .feed_settings import feed_mode, treasury_only
 
 _logger = logging.getLogger(__name__)
@@ -22,6 +22,7 @@ class RevolutEvent(models.Model):
     transaction = fields.Char(required=True)
     next_check = fields.Datetime(required=True, default=fields.Datetime.now, index=True)
     attempts = fields.Integer(default=0)
+    retrieval_failed = fields.Boolean(default=False)
     _transaction_unique = models.Constraint('UNIQUE(company_id, transaction)', 'Transaction already queued.')
 
     @api.model
@@ -37,10 +38,8 @@ class RevolutEvent(models.Model):
         self.invalidate_model(['next_check'], flush=False)
         self.env.ref('revolut_business.cron_revolut_events').sudo()._trigger(coalesce=1)
 
-    def _retrieve_treasury(self, pages):
+    def _retrieve_scoped(self, pages, journals):
         company = self.company_id
-        journals = self.env['account.journal'].search([
-            ('company_id', '=', company.id), ('revolut_usage', '=', 'savings')])
         today = fields.Datetime.now().date()
         pending = False
         for journal in journals:
@@ -51,7 +50,8 @@ class RevolutEvent(models.Model):
             if start > today:
                 continue
             if journal.id not in pages:
-                rows = call(configuration(self.env, company.id), 'GET', 'transactions',
+                purpose = treasury_purpose(self.env, company.id) if journal.revolut_usage == 'savings' else 'feed'
+                rows = call(configuration(self.env, company.id, purpose), 'GET', 'transactions',
                             params={'account': account, 'from': start.isoformat(), 'count': 1000})
                 if not isinstance(rows, list) or len(rows) >= 1000:
                     raise UserError('Incomplete Treasury webhook lookup. Review the account feed.')
@@ -73,11 +73,13 @@ class RevolutEvent(models.Model):
         company = self.company_id
         if feed_mode(self.env, company.id) != 'webhook':
             return True
-        if treasury_only(self.env, company.id):
-            return self._retrieve_treasury(pages)
         journals = self.env['account.journal'].search([
             ('company_id', '=', company.id), ('revolut_account', '!=', False),
             '|', ('revolut_current_feed', '=', True), ('revolut_usage', '=', 'savings')])
+        if treasury_only(self.env, company.id):
+            return self._retrieve_scoped(pages, journals.filtered(lambda j: j.revolut_usage == 'savings'))
+        if treasury_purpose(self.env, company.id) == 'treasury':
+            return self._retrieve_scoped(pages, journals)
         if not journals:
             return True
         tx = call(configuration(self.env, company.id), 'GET', 'transaction/' + self.transaction)
@@ -105,10 +107,12 @@ class RevolutEvent(models.Model):
         events = self.sudo().search([('next_check', '<=', now)], limit=51)
         pages = {}
         for event in events[:50]:
+            failed = False
             try:
                 with self.env.cr.savepoint():
                     done = event._retrieve(pages)
             except (ValueError, KeyError, RequestException, OSError, UserError):
+                failed = True
                 _logger.warning('Revolut retrieval needs retry for queue record %s', event.id)
                 done = False
             if done:
@@ -116,7 +120,7 @@ class RevolutEvent(models.Model):
             else:
                 minutes = min(60, 2 ** min(6, event.attempts))
                 when = now + timedelta(minutes=minutes)
-                event.write({'attempts': event.attempts + 1, 'next_check': when})
+                event.write({'attempts': event.attempts + 1, 'next_check': when, 'retrieval_failed': failed})
         if len(events) > 50:
             self.env.ref('revolut_business.cron_revolut_events').sudo()._trigger(coalesce=1)
 

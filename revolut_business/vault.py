@@ -69,6 +69,11 @@ def parameter(company_id, purpose):
     return f"revolut_business.connection.{company_id}.{purpose}"
 
 
+def treasury_purpose(env, company_id):
+    params = env["ir.config_parameter"].sudo()
+    return "treasury" if params.get_str(parameter(company_id, "treasury")) else "feed"
+
+
 def configuration(env, company_id, purpose="feed"):
     profile = host_profile(env, company_id)
     encrypted = env["ir.config_parameter"].sudo().get_str(parameter(company_id, purpose))
