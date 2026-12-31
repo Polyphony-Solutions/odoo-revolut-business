@@ -1,3 +1,5 @@
+<img src="brand/polyphony-navy.gif" alt="Polyphony Solutions" width="180" height="180">
+
 # Revolut Business for Odoo 20
 
 **Beta — for controlled testing with production data.** Use a read-only Revolut credential and a dedicated validation journal. Compare each import with the bank statement before using it for accounting. For a draft-only trial, grant Payment drafts write and keep direct transfers disabled.
