@@ -1,5 +1,5 @@
 import json
-from datetime import timedelta
+from datetime import datetime, time, timedelta, timezone
 from dateutil.relativedelta import relativedelta
 from uuid import UUID
 
@@ -26,6 +26,24 @@ class Journal(models.Model):
     revolut_beneficiaries = fields.One2many("revolut.beneficiary", "journal_id", groups="account.group_account_manager")
     _unique_account = models.Constraint("UNIQUE(company_id, revolut_account)", "This Revolut account already has a journal.")
 
+    def _revolut_start(self):
+        cutover = self.company_id.sudo().revolut_feed_cutover
+        if not cutover:
+            return None
+        return max(cutover, datetime.combine(self.revolut_first_day, time.min))
+
+    def _revolut_eligible(self, transaction):
+        start = self._revolut_start()
+        if start is None:
+            return True
+        stamp = datetime.fromisoformat(transaction["created_at"])
+        if stamp.tzinfo is None:
+            raise ValueError("Revolut creation time has no UTC offset.")
+        return stamp.astimezone(timezone.utc).replace(tzinfo=None) >= start
+
+    def _revolut_cursor_key(self):
+        return f"revolut_business.timed.{self.id}.{self.revolut_account}.{self._revolut_start().isoformat()}"
+
     def _revolut_feed_healthy(self):
         self.ensure_one()
         if not (self.revolut_account and self.revolut_first_day):
@@ -47,7 +65,9 @@ class Journal(models.Model):
         suffix = f"{self.id}.{self.revolut_account}.{self.revolut_first_day}"
         prefix = "next_day" if treasury else "current"
         params = self.env["ir.config_parameter"].sudo()
-        cursor = params.search([("key", "=", f"revolut_business.{prefix}.{suffix}")], limit=1)
+        exact = self._revolut_start()
+        key = self._revolut_cursor_key() if exact else f"revolut_business.{prefix}.{suffix}"
+        cursor = params.search([("key", "=", key)], limit=1)
         if not cursor:
             return False
         purpose = treasury_purpose(self.env, company) if treasury else "feed"
@@ -66,7 +86,7 @@ class Journal(models.Model):
                 ("company_id", "=", company), ("retrieval_failed", "=", True)], limit=1)
             if not worker.active or worker.failure_count or failed_events:
                 return False
-        if treasury:
+        if treasury and not exact:
             # A daily run covers closed UTC days. Require a successful bank read
             # and coverage through the preceding run, including empty days.
             try:
@@ -81,7 +101,7 @@ class Journal(models.Model):
             return False
         if not stamp:
             return False
-        idle = timedelta(hours=6) if webhook else timedelta()
+        idle = timedelta(hours=6) if webhook and not exact else timedelta()
         return stamp <= now <= stamp + idle + interval + grace
 
     def _get_journal_dashboard_data_batched(self):

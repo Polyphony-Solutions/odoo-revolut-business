@@ -58,6 +58,48 @@ class TestDeliveryModes(AccountTestInvoicingCommon):
             params.set_str(key, json.dumps({"cursor": (now - timedelta(hours=2)).isoformat()}))
             self.assertFalse(journal._revolut_feed_healthy())
 
+    def test_intraday_savings_cutover_webhook_and_independent_recovery(self):
+        journal = self.company_data["default_journal_bank"].sudo()
+        company = journal.company_id
+        now = fields.Datetime.now()
+        cutover = now - timedelta(minutes=10)
+        company.sudo().revolut_feed_cutover = cutover
+        account = str(uuid4())
+        journal.write({"revolut_usage": "savings", "revolut_account": account,
+                       "revolut_first_day": cutover.date()})
+        currency = (journal.currency_id or company.currency_id).name
+        def transaction(stamp):
+            return {"id": str(uuid4()), "type": "interest", "state": "completed",
+                    "created_at": stamp.isoformat() + "Z", "completed_at": now.isoformat() + "Z",
+                    "legs": [{"account_id": account, "leg_id": str(uuid4()), "currency": currency, "amount": 1}]}
+        before = transaction(cutover - timedelta(microseconds=1))
+        boundary = transaction(cutover)
+        missed = transaction(cutover + timedelta(minutes=1))
+        rows = [before, boundary, missed]
+        params = self.env["ir.config_parameter"].sudo()
+        params.set_str(parameter(company.id, "treasury"), "fixture")
+        params.set_str(parameter(company.id, "mode"), "webhook")
+        queue = self.env["revolut.business.event"].sudo()
+        lines = self.env["account.bank.statement.line"].sudo()
+        domain = [("journal_id", "=", journal.id), ("revolut_leg_key", "!=", False)]
+        with patch.object(event, "configuration", return_value={}), patch.object(event, "call", return_value=rows):
+            for tx in (before, boundary):
+                queued = queue.create({"company_id": company.id, "transaction": tx["id"]})
+                self.assertTrue(queued._retrieve({}))
+        self.assertEqual(len(lines.search(domain)), 1)
+        with patch.object(integration, "configuration", return_value={}), patch.object(
+                integration, "call", return_value=rows) as reads:
+            lines._sync_journal(journal)
+            old = lines.search(domain)
+            self.assertEqual(len(old), 2)
+            self.assertEqual(reads.call_args.kwargs["params"]["from"], cutover.isoformat() + "Z")
+            # Simulate the next recovery tick independently of webhook delivery.
+            later = now + timedelta(hours=6)
+            with patch.object(fields.Datetime, "now", return_value=later):
+                lines._sync_journal(journal)
+            self.assertEqual(reads.call_count, 2)
+            self.assertEqual(lines.search(domain), old)
+
     def test_settings_round_trip(self):
         env = self.env
         settings = env['res.config.settings'].sudo()

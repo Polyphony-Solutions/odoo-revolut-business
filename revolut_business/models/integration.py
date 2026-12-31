@@ -186,6 +186,8 @@ class TreasuryLine(models.Model):
             self.with_company(journal.company_id)._sync_journal(journal)
 
     def _sync_journal(self, journal):
+        if journal._revolut_start():
+            return self._sync_current(journal)
         purpose = treasury_purpose(self.env, journal.company_id.id)
         cfg = configuration(self.env, journal.company_id.id, purpose)
         currency = (journal.currency_id or journal.company_id.currency_id).name
@@ -239,6 +241,8 @@ class TreasuryLine(models.Model):
         raise UserError(_("Enter a verified interest transaction ID for this unlisted savings account."))
 
     def _import_completed(self, journal, tx, account, currency):
+        if not journal._revolut_eligible(tx):
+            return
         for values in statement_values(tx, account, currency):
             identity = values["revolut_leg_key"]
             existing = self.search([("revolut_leg_key", "=", identity)], limit=1)
@@ -260,23 +264,42 @@ class TreasuryLine(models.Model):
         currency = (journal.currency_id or journal.company_id.currency_id).name
         settings = self.env["ir.config_parameter"].sudo()
         key = f"revolut_business.current.{journal.id}.{account}.{journal.revolut_first_day}"
+        exact = journal._revolut_start()
+        if exact:
+            key = journal._revolut_cursor_key()
         state = json.loads(settings.get_str(key, "{}"))
-        start = datetime.combine(journal.revolut_first_day, time.min)
+        start = exact or datetime.combine(journal.revolut_first_day, time.min)
         cursor = datetime.fromisoformat(state["cursor"]) if state.get("cursor") else start
         now = fields.Datetime.now()
+        if start >= now:
+            return
         company = journal.company_id.id
         signal = settings.get_str(parameter(company, "signal"))
-        if (feed_mode(self.env, company) == "webhook" and state.get("cursor")
+        if (not exact and feed_mode(self.env, company) == "webhook" and state.get("cursor")
                 and signal == state.get("signal") and now - timedelta(hours=6) < cursor <= now):
             return
-        cfg = configuration(self.env, company)
-        accounts = call(cfg, "GET", "accounts", params={"account_type": "current"})
-        if not any(a["id"] == account and a["currency"] == currency and a["account_type"] == "current" for a in accounts):
+        savings = journal.revolut_usage == "savings"
+        cfg = configuration(self.env, company, treasury_purpose(self.env, company) if savings else "feed")
+        accounts = call(cfg, "GET", "accounts", params={"account_type": "current"}) if not savings else []
+        if not savings and not any(a["id"] == account and a["currency"] == currency and a["account_type"] == "current" for a in accounts):
             raise UserError(_("Verify the Revolut current account and journal currency."))
-        pending = dict.fromkeys(state.get("pending", []))
+        pending = dict(state.get("pending", {})) if exact else dict.fromkeys(state.get("pending", []))
         # Rotate unfinished IDs so older payments remain observable beyond the listing window.
         for tx_id in list(pending)[:10]:
-            tx = call(cfg, "GET", "transaction/" + str(UUID(tx_id)))
+            if exact:
+                # A scoped savings key may only read the account transaction list.
+                created = datetime.fromisoformat(pending[tx_id])
+                rows = call(cfg, "GET", "transactions", params={"account": account, "count": 1000,
+                            "from": (created - timedelta(seconds=1)).isoformat(),
+                            "to": (created + timedelta(seconds=1)).isoformat()})
+                if not isinstance(rows, list) or len(rows) >= 1000:
+                    raise UserError(_("Incomplete pending transaction lookup."))
+                tx = next((row for row in rows if row["id"] == tx_id), None)
+                if tx is None:
+                    pending[tx_id] = pending.pop(tx_id)
+                    continue
+            else:
+                tx = call(cfg, "GET", "transaction/" + str(UUID(tx_id)))
             if tx["id"] != tx_id:
                 raise UserError(_("Revolut returned an unexpected transaction."))
             pending.pop(tx_id)
@@ -303,12 +326,14 @@ class TreasuryLine(models.Model):
             for tx in rows:
                 self._observe_current(journal, tx, account, currency, pending)
             cursor = end
-        settings.set_str(key, json.dumps({"cursor": cursor.isoformat(), "pending": list(pending), "signal": signal}))
+        settings.set_str(key, json.dumps({"cursor": cursor.isoformat(), "pending": pending if exact else list(pending), "signal": signal}))
 
     def _observe_current(self, journal, tx, account, currency, pending):
+        if not journal._revolut_eligible(tx):
+            return
         tx_id = str(UUID(tx["id"]))
         if tx["state"] in ("created", "pending"):
-            pending.setdefault(tx_id, None)
+            pending.setdefault(tx_id, tx.get("created_at"))
             return
         if tx["state"] == "completed":
             self._import_completed(journal, tx, account, currency)

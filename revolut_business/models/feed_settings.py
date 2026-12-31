@@ -13,11 +13,21 @@ def treasury_only(env, company):
     return env['ir.config_parameter'].sudo().get_bool(parameter(company, 'treasury_only'))
 
 
+class Company(models.Model):
+    _inherit = "res.company"
+
+    revolut_feed_cutover = fields.Datetime(string="Feed cutover", groups="base.group_system", copy=False)
+
+
 class FeedSettings(models.TransientModel):
     _inherit = 'res.config.settings'
 
+    revolut_feed_cutover = fields.Datetime(related='company_id.revolut_feed_cutover', readonly=False)
+
     revolut_mode = fields.Selection([('cron', 'Scheduled polling'), ('webhook', 'Webhook then retrieve')])
     revolut_treasury_only = fields.Boolean(string="Treasury feeds only")
+    revolut_current_next = fields.Datetime(string='Next current-account check')
+    revolut_treasury_next = fields.Datetime(string='Next Treasury check')
     revolut_current_interval = fields.Integer(string='Current-account interval')
     revolut_treasury_interval = fields.Integer(string='Treasury interval')
     revolut_current_unit = fields.Selection(selection=lambda self: self.env['ir.cron']._fields['interval_type']._description_selection(self.env))
@@ -34,7 +44,7 @@ class FeedSettings(models.TransientModel):
             cron = self.env.ref('revolut_business.cron_revolut_' + kind)
             prefix = 'revolut_' + kind
             values.update({prefix+'_interval': cron.interval_number, prefix+'_unit': cron.interval_type,
-                           prefix+'_active': cron.active})
+                           prefix+'_active': cron.active, prefix+'_next': cron.nextcall})
         return values
 
     def set_values(self):
@@ -58,5 +68,7 @@ class FeedSettings(models.TransientModel):
                 raise UserError(_('The feed interval must be at least one.'))
             cron = self.env.ref('revolut_business.cron_revolut_' + kind)
             values = dict(interval_number=interval, interval_type=unit, active=self[prefix+'_active'])
+            if self[prefix+'_next']:
+                values['nextcall'] = self[prefix+'_next']
             if any(cron[key] != value for key, value in values.items()):
                 cron.write(values)

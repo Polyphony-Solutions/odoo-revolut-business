@@ -7,6 +7,9 @@
             <xpath expr="//form" position="inside">
                 <app string="Revolut Business" name="revolut_business" groups="base.group_system">
                     <block title="Company connection">
+                        <setting string="Feed cutover" company_dependent="1" help="Only transactions created at or after this instant are eligible. Odoo displays the time in your user timezone. Set before enabling feeds.">
+                            <field name="revolut_feed_cutover"/>
+                        </setting>
                         <setting string="Feed mode" company_dependent="1" help="Webhook mode queues an immediate retrieval. Odoo imports completed transactions from Revolut into mapped journals.">
                             <field name="revolut_mode" widget="radio"/>
                         </setting>
@@ -16,15 +19,18 @@
                         <setting string="Bank connection" help="Manage feed credentials, journal mappings, webhook signing and outgoing payment permissions.">
                             <button name="%(action_connect)d" type="action" string="Open connection setup" class="btn-link"/>
                         </setting>
+                        <setting string="Journals and beneficiaries" help="Open the bank journal’s Revolut tab to verify mappings and trusted beneficiaries.">
+                            <button name="%(account.action_account_journal_form)d" type="action" string="Open journals" class="btn-link"/>
+                        </setting>
                     </block>
                     <block title="Polling and recovery schedules">
                         <setting string="Current accounts" help="Shared by all mapped current-account journals in this database.">
                             <field name="revolut_current_active"/>
-                            <div class="content-group" invisible="not revolut_current_active"><field name="revolut_current_interval" class="oe_inline"/> <field name="revolut_current_unit" class="oe_inline"/></div>
+                            <div class="content-group" invisible="not revolut_current_active"><field name="revolut_current_interval" class="oe_inline"/> <field name="revolut_current_unit" class="oe_inline"/><div><label for="revolut_current_next"/> <field name="revolut_current_next" class="oe_inline"/></div></div>
                         </setting>
-                        <setting string="Treasury" help="Reads closed UTC days for all mapped savings journals. Webhooks can retrieve a completed credit on the day it arrives.">
+                        <setting string="Treasury" help="With a feed cutover, recovery includes the current day. Without it, legacy savings schedules read closed UTC days.">
                             <field name="revolut_treasury_active"/>
-                            <div class="content-group" invisible="not revolut_treasury_active"><field name="revolut_treasury_interval" class="oe_inline"/> <field name="revolut_treasury_unit" class="oe_inline"/></div>
+                            <div class="content-group" invisible="not revolut_treasury_active"><field name="revolut_treasury_interval" class="oe_inline"/> <field name="revolut_treasury_unit" class="oe_inline"/><div><label for="revolut_treasury_next"/> <field name="revolut_treasury_next" class="oe_inline"/></div></div>
                         </setting>
                     </block>
                     <block title="Publisher">
