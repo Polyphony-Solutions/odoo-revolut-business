@@ -111,7 +111,8 @@ class RevolutEvent(models.Model):
             try:
                 with self.env.cr.savepoint():
                     done = event._retrieve(pages)
-            except (ValueError, KeyError, RequestException, OSError, UserError):
+            except (ValueError, KeyError, TypeError, AttributeError, ArithmeticError,
+                    RequestException, OSError, UserError):
                 failed = True
                 _logger.warning('Revolut retrieval needs retry for queue record %s', event.id)
                 done = False

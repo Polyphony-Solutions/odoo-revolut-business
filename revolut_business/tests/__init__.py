@@ -5,3 +5,4 @@ from . import test_delivery_modes
 from . import test_payment_controls
 from . import test_credentials
 from . import test_rejections
+from . import test_feed_errors

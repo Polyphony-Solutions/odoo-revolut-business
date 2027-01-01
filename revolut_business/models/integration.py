@@ -310,14 +310,15 @@ class TreasuryLine(models.Model):
             key = journal._revolut_cursor_key()
         state = json.loads(settings.get_str(key, "{}"))
         start = exact or datetime.combine(journal.revolut_first_day, time.min)
-        cursor = datetime.fromisoformat(state["cursor"]) if state.get("cursor") else start
+        # Not named "cursor": Odoo's translation lookup treats a local of that name as a database cursor.
+        position = datetime.fromisoformat(state["cursor"]) if state.get("cursor") else start
         now = fields.Datetime.now()
         if start >= now:
             return
         company = journal.company_id.id
         signal = settings.get_str(parameter(company, "signal"))
         if (not exact and feed_mode(self.env, company) == "webhook" and state.get("cursor")
-                and signal == state.get("signal") and now - timedelta(hours=6) < cursor <= now):
+                and signal == state.get("signal") and now - timedelta(hours=6) < position <= now):
             return
         savings = journal.revolut_usage == "savings"
         cfg = configuration(self.env, company, treasury_purpose(self.env, company) if savings else "feed")
@@ -346,11 +347,11 @@ class TreasuryLine(models.Model):
             pending.pop(tx_id)
             self._observe_current(journal, tx, account, currency, pending)
         for _window in range(7):
-            if cursor >= now:
+            if position >= now:
                 break
-            end = min(now, cursor + timedelta(days=1))
+            end = min(now, position + timedelta(days=1))
             # Re-read the boundary for delayed visibility. Unique leg IDs absorb overlaps.
-            lower = max(start, cursor - timedelta(minutes=5))
+            lower = max(start, position - timedelta(minutes=5))
             while True:
                 rows = call(cfg, "GET", "transactions", params={
                     "account": account, "from": lower.isoformat() + "Z", "to": end.isoformat() + "Z", "count": 1000})
@@ -358,16 +359,16 @@ class TreasuryLine(models.Model):
                     raise UserError(_("Invalid Revolut transaction page."))
                 if len(rows) < 1000:
                     break
-                if lower < cursor:
-                    lower = cursor
+                if lower < position:
+                    lower = position
                     continue
-                if end - cursor <= timedelta(seconds=1):
+                if end - position <= timedelta(seconds=1):
                     raise UserError(_("Too many Revolut transactions in one second. The feed cursor has been retained."))
-                end = cursor + (end - cursor) / 2
+                end = position + (end - position) / 2
             for tx in rows:
                 self._observe_current(journal, tx, account, currency, pending)
-            cursor = end
-        settings.set_str(key, json.dumps({"cursor": cursor.isoformat(), "pending": pending if exact else list(pending), "signal": signal}))
+            position = end
+        settings.set_str(key, json.dumps({"cursor": position.isoformat(), "pending": pending if exact else list(pending), "signal": signal}))
 
     def _observe_current(self, journal, tx, account, currency, pending):
         if not journal._revolut_eligible(tx):
