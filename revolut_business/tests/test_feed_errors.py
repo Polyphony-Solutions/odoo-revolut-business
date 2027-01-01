@@ -73,7 +73,7 @@ class TestEventRetrieval(FeedCase):
     def setUp(self):
         super().setUp()
         self.map_journal()
-        self.params.set_str(parameter(self.company.id, "mode"), "webhook")
+        self.params.set_param(parameter(self.company.id, "mode"), "webhook")
         self.queue = self.env["revolut.business.event"].sudo()
         self.queue.search([]).unlink()
         self.startPatcher(patch.object(event, "configuration", return_value={}))
@@ -147,7 +147,7 @@ class TestEventRetrieval(FeedCase):
             self.assertFalse(queued.exists())
         self.assertFalse(self.imported())
         self.bank.reset_mock()
-        self.params.set_str(parameter(self.company.id, "mode"), "cron")
+        self.params.set_param(parameter(self.company.id, "mode"), "cron")
         queued = self.enqueue(self.tx())
         self.run_cron()
         self.assertFalse(queued.exists())
@@ -169,7 +169,7 @@ class TestEventRetrieval(FeedCase):
 
     def test_scoped_lookup_errors(self):
         self.map_journal("savings")
-        self.params.set_bool(parameter(self.company.id, "treasury_only"), True)
+        self.params.set_param(parameter(self.company.id, "treasury_only"), "True")
         tx = self.tx()
         for response in ([tx] * 1000, {"error": "x"}, [dict(tx, state="mystery")]):
             queued = self.enqueue(tx)
@@ -230,7 +230,7 @@ class TestPollingErrors(FeedCase):
         return f"revolut_business.current.{self.journal.id}.{self.account}.{self.journal.revolut_first_day}"
 
     def state(self):
-        return json.loads(self.params.get_str(self.cursor_key(), "{}"))
+        return json.loads(self.params.get_param(self.cursor_key(), "{}"))
 
     def assertHeld(self, error=UserError):
         """The run stops and the cursor stays put, so the next run reads the same period again."""
@@ -304,7 +304,7 @@ class TestPollingErrors(FeedCase):
         self.rows = [tx]
         self.lines._cron_revolut_current()
         line = self.imported()
-        self.params.set_str(self.cursor_key(), "{}")
+        self.params.set_param(self.cursor_key(), "{}")
         self.rows = [dict(tx, legs=[dict(tx["legs"][0], amount=9)])]
         self.assertHeld()
         self.assertEqual(self.imported(), line)
@@ -337,7 +337,7 @@ class TestPollingErrors(FeedCase):
         self.rows = [tx]
         self.lines._cron_revolut_current()
         def pending():
-            return json.loads(self.params.get_str(key))["pending"]
+            return json.loads(self.params.get_param(key))["pending"]
         self.assertEqual(list(pending()), [tx["id"]])
         # A lookup that does not return it yet keeps it pending.
         self.rows = []
@@ -359,11 +359,11 @@ class TestPollingErrors(FeedCase):
 
     def treasury_day(self):
         key = f"revolut_business.next_day.{self.journal.id}.{self.account}.{self.journal.revolut_first_day}"
-        return self.params.get_str(key)
+        return self.params.get_param(key)
 
     def test_treasury_holds_an_incomplete_day(self):
         self.map_journal("savings", days=2)
-        self.params.set_str(parameter(self.company.id, "treasury"), "separate")
+        self.params.set_param(parameter(self.company.id, "treasury"), "separate")
         for rows in ([None] * 1000, {"error": "x"}):
             self.rows = rows
             with self.assertRaises(UserError):
@@ -409,8 +409,8 @@ class TestPollingErrors(FeedCase):
     def test_failed_event_marks_the_feed_unhealthy(self):
         self.map_journal()
         self.env.ref("revolut_business.cron_revolut_current").sudo().write({"active": True, "lastcall": self.now})
-        self.params.set_str(parameter(self.company.id, "mode"), "webhook")
-        self.params.set_str(self.cursor_key(), json.dumps({"cursor": self.now.isoformat()}))
+        self.params.set_param(parameter(self.company.id, "mode"), "webhook")
+        self.params.set_param(self.cursor_key(), json.dumps({"cursor": self.now.isoformat()}))
         queued = self.env["revolut.business.event"].sudo().create(
             {"company_id": self.company.id, "transaction": str(uuid4()), "retrieval_failed": True})
         with patch("odoo.addons.revolut_business.models.setup.config_path") as path:
@@ -419,5 +419,5 @@ class TestPollingErrors(FeedCase):
             queued.unlink()
             self.assertTrue(self.journal._revolut_feed_healthy())
             for value in ("not json", "{}", '{"cursor": null}'):
-                self.params.set_str(self.cursor_key(), value)
+                self.params.set_param(self.cursor_key(), value)
                 self.assertFalse(self.journal._revolut_feed_healthy())

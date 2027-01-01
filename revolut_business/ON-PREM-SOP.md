@@ -1,6 +1,6 @@
-# On-premises operator SOP · Revolut Business for Odoo 20
+# On-premises operator SOP · Revolut Business for Odoo 19
 
-**Applies to connector 20.0.0.12.0 with timed cutover enabled.** Use this runbook for current accounts, savings and optional supplier drafts. Qualify a new version on a matched restore before activating it. Keep production approval, rehearsal and first live delivery as separate records.
+**Applies to connector 19.0.0.12.0 with timed cutover enabled.** Use this runbook for current accounts, savings and optional supplier drafts. Qualify a new version on a matched restore before activating it. Keep production approval, rehearsal and first live delivery as separate records.
 
 ## 1. Assign access before installing
 

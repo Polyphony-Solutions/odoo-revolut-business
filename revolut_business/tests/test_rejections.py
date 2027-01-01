@@ -19,7 +19,7 @@ class TestWebhookRejections(HttpCase):
         super().setUp()
         self.company = self.env.company.id
         self.params = self.env["ir.config_parameter"].sudo()
-        self.params.set_str(parameter(self.company, "mode"), "webhook")
+        self.params.set_param(parameter(self.company, "mode"), "webhook")
         self.legacy = f"/revolut/business/events/{self.company}"
         self.path = f"{self.legacy}/{callback_token(self.env, self.company)}"
         self.startPatcher(patch.object(webhook, "_callback_budget", webhook.CallbackBudget()))

@@ -26,8 +26,8 @@ class TestDeliveryModes(AccountTestInvoicingCommon):
         savings = bank.copy({"name": "Savings", "code": "RSAV", "revolut_usage": "savings",
                              "revolut_account": str(uuid4()), "revolut_first_day": today})
         params = self.env["ir.config_parameter"].sudo()
-        params.set_str(parameter(company.id, "mode"), "webhook")
-        params.set_str(parameter(company.id, "treasury"), "separate")
+        params.set_param(parameter(company.id, "mode"), "webhook")
+        params.set_param(parameter(company.id, "treasury"), "separate")
         queued = self.env["revolut.business.event"].sudo().create({
             "company_id": company.id, "transaction": str(uuid4())})
         with patch.object(event, "configuration", side_effect=lambda env, cid, purpose: purpose), patch.object(
@@ -50,7 +50,7 @@ class TestDeliveryModes(AccountTestInvoicingCommon):
         key = f"revolut_business.current.{journal.id}.{account}.{now.date()}"
         with NamedTemporaryFile() as f, patch.dict(os.environ, ODOO_REVOLUT_CONFIG=f.name):
             self.assertFalse(journal._revolut_feed_healthy())
-            params.set_str(key, json.dumps({"cursor": now.isoformat()}))
+            params.set_param(key, json.dumps({"cursor": now.isoformat()}))
             self.assertTrue(journal._revolut_feed_healthy())
             dashboard = journal._get_journal_dashboard_data_batched()[journal.id]
             self.assertTrue(dashboard["revolut_feed_healthy"])
@@ -59,7 +59,7 @@ class TestDeliveryModes(AccountTestInvoicingCommon):
             self.assertFalse(journal._revolut_feed_healthy())
             self.assertFalse(journal._get_journal_dashboard_data_batched()[journal.id].get("revolut_feed_healthy"))
             cron.failure_count = 0
-            params.set_str(key, json.dumps({"cursor": (now - timedelta(hours=2)).isoformat()}))
+            params.set_param(key, json.dumps({"cursor": (now - timedelta(hours=2)).isoformat()}))
             self.assertFalse(journal._revolut_feed_healthy())
 
     def test_intraday_savings_cutover_webhook_and_independent_recovery(self):
@@ -81,8 +81,8 @@ class TestDeliveryModes(AccountTestInvoicingCommon):
         missed = transaction(cutover + timedelta(minutes=1))
         rows = [before, boundary, missed]
         params = self.env["ir.config_parameter"].sudo()
-        params.set_str(parameter(company.id, "treasury"), "fixture")
-        params.set_str(parameter(company.id, "mode"), "webhook")
+        params.set_param(parameter(company.id, "treasury"), "fixture")
+        params.set_param(parameter(company.id, "mode"), "webhook")
         queue = self.env["revolut.business.event"].sudo()
         lines = self.env["account.bank.statement.line"].sudo()
         domain = [("journal_id", "=", journal.id), ("revolut_leg_key", "!=", False)]
@@ -116,7 +116,7 @@ class TestDeliveryModes(AccountTestInvoicingCommon):
                                'revolut_current_unit':'minutes', 'revolut_current_active':True})
         with self.assertRaises(UserError), env.cr.savepoint():
             rec.set_values()
-        p.set_str(parameter(company,'webhook'),'synthetic-secret-placeholder')
+        p.set_param(parameter(company,'webhook'),'synthetic-secret-placeholder')
         rec.set_values()
         after = settings.get_values()
         self.assertEqual((after['revolut_mode'], after['revolut_current_interval']), ('webhook', 7))
@@ -137,7 +137,7 @@ class TestDeliveryModes(AccountTestInvoicingCommon):
         events = self.env['revolut.business.event'].sudo()
         lines = self.env['account.bank.statement.line']
         domain = [('journal_id','=',journal.id),('revolut_leg_key','!=',False)]
-        self.env['ir.config_parameter'].sudo().set_str(parameter(company,'mode'),'webhook')
+        self.env['ir.config_parameter'].sudo().set_param(parameter(company,'mode'),'webhook')
         with patch.object(event,'configuration',return_value={}), patch.object(event,'call',return_value=tx) as bank:
             events._enqueue(company,txid)
             events._enqueue(company,txid)
@@ -172,8 +172,8 @@ class TestTreasuryWebhook(AccountTestInvoicingHttpCommon):
                  legs=[dict(account_id=account, leg_id=str(uuid4()), currency=currency, amount=amount)])
             for amount in (0.41, 0.42)]
         settings = self.env['ir.config_parameter'].sudo()
-        settings.set_str(parameter(company.id, 'mode'), 'webhook')
-        settings.set_bool(parameter(company.id, 'treasury_only'), True)
+        settings.set_param(parameter(company.id, 'mode'), 'webhook')
+        settings.set_param(parameter(company.id, 'treasury_only'), "True")
         queue = self.env['revolut.business.event'].sudo()
         lines = self.env['account.bank.statement.line'].sudo().with_company(company)
         def rows():
@@ -220,7 +220,7 @@ class TestTreasuryWebhook(AccountTestInvoicingHttpCommon):
             self.assertIn(original, both)
             # Force the same closed day through recovery once more.
             cursor = f'revolut_business.next_day.{journal.id}.{account}.{yesterday}'
-            settings.set_str(cursor, str(yesterday))
+            settings.set_param(cursor, str(yesterday))
             lines._cron_revolut_treasury()
             self.assertEqual(rows().ids, both.ids)
             self.assertEqual(recovery.call_count, 2)

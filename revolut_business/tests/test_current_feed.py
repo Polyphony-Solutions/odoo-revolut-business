@@ -40,10 +40,10 @@ class TestCurrentFeed(AccountTestInvoicingCommon):
             self.assertFalse(lines.search(domain))
             settings = self.env["ir.config_parameter"].sudo()
             company = journal.company_id.id
-            settings.set_str(integration.parameter(company, "webhook"), "configured")
+            settings.set_param(integration.parameter(company, "webhook"), "configured")
             with patch.object(integration, "call", side_effect=AssertionError("idle feed called Revolut")):
                 lines._cron_revolut_current()
-            settings.set_str(integration.parameter(company, "signal"), "verified-event")
+            settings.set_param(integration.parameter(company, "signal"), "verified-event")
             listed.clear()
             tx.update(state="completed", completed_at=fields.Date.today().isoformat() + "T00:01:00Z")
             lines._cron_revolut_current()
@@ -53,13 +53,13 @@ class TestCurrentFeed(AccountTestInvoicingCommon):
             self.assertAlmostEqual(first.amount, -0.01)
             # Force the next scheduled window to re-deliver the completed transaction.
             state_key = f"revolut_business.current.{journal.id}.{account}.{journal.revolut_first_day}"
-            self.env["ir.config_parameter"].sudo().set_str(state_key, "{}")
+            self.env["ir.config_parameter"].sudo().set_param(state_key, "{}")
             listed.append(tx)
             lines._cron_revolut_current()
             self.assertEqual(lines.search(domain).ids, first.ids)
-            state = json.loads(settings.get_str(state_key))
+            state = json.loads(settings.get_param(state_key))
             state["cursor"] = (fields.Datetime.now() - timedelta(hours=7)).isoformat()
-            settings.set_str(state_key, json.dumps(state))
+            settings.set_param(state_key, json.dumps(state))
             with patch.object(integration, "call", side_effect=response) as catchup:
                 lines._cron_revolut_current()
                 self.assertTrue(catchup.called)
@@ -128,7 +128,7 @@ class TestCurrentFeed(AccountTestInvoicingCommon):
         funding, counterparty, destination = [str(uuid4()) for _ in range(3)]
         journal.write({"revolut_usage": "funding", "revolut_account": funding})
         bank = self.env["res.partner.bank"].sudo().create({
-            "partner_id": self.partner_a.id, "account_number": "DRAFTTEST0001", "allow_out_payment": True})
+            "partner_id": self.partner_a.id, "acc_number": "DRAFTTEST0001", "allow_out_payment": True})
         self.env["revolut.beneficiary"].sudo().create({
             "journal_id": journal.id, "bank_id": bank.id, "counterparty_id": counterparty,
             "destination_id": destination})

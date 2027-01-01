@@ -101,7 +101,7 @@ class RevolutWebhook(http.Controller):
             # Only already-configured, pre-upgrade subscriptions use the original URL.
             if not request.env["res.company"].sudo().browse(company).exists():
                 return reply(404, "unknown_company")
-            if params.get_str(parameter(company, "private_callback")):
+            if params.get_param(parameter(company, "private_callback")):
                 return reply(404, "retired_callback_url")
         if feed_mode(request.env, company) != "webhook":
             return reply(404, "webhook_mode_off")
@@ -123,5 +123,5 @@ class RevolutWebhook(http.Controller):
             return reply(204)
         transaction = json.loads(req.get_data())["data"]["id"]
         request.env["revolut.business.event"].sudo()._enqueue(company, transaction)
-        params.set_str(parameter(company, "signal"), signal)
+        params.set_param(parameter(company, "signal"), signal)
         return reply(204)

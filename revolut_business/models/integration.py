@@ -29,10 +29,26 @@ class Payment(models.Model):
     revolut_draft_id = fields.Char(string="Revolut draft ID", copy=False, readonly=True)
     revolut_draft_enabled = fields.Boolean(compute="_compute_draft_enabled", groups="account.group_account_manager")
 
+    revolut_unsettled = fields.Boolean(compute="_compute_revolut_unsettled")
+
+    @api.depends("state", "is_sent", "is_matched", "reconciled_bill_ids")
+    def _compute_revolut_unsettled(self):
+        """Registered payments whose money has not moved yet.
+
+        Odoo 19 normally calls these "in_process" and uses "paid" once they are settled. Without the
+        Accounting app, paying a bill in full marks the payment "paid" straight away, so only there an
+        unmatched bill payment still counts. Elsewhere "paid" can mean that a user settled it by hand.
+        """
+        paid_on_registration = self.env["account.move"]._get_invoice_in_payment_state() == "paid"
+        for payment in self:
+            payment.revolut_unsettled = not payment.is_sent and not payment.is_matched and (
+                payment.state == "in_process"
+                or (payment.state == "paid" and paid_on_registration and bool(payment.reconciled_bill_ids)))
+
     def _compute_draft_enabled(self):
         params = self.env["ir.config_parameter"].sudo()
         for payment in self:
-            payment.revolut_draft_enabled = bool(params.get_str(parameter(payment.company_id.id, "draft")))
+            payment.revolut_draft_enabled = bool(params.get_param(parameter(payment.company_id.id, "draft")))
 
     def _check_protected(self, vals):
         if any(field.startswith("revolut_") for field in vals):
@@ -77,7 +93,7 @@ class Payment(models.Model):
         try:
             counterparty = call(config, "GET", "counterparty/" + receiver["counterparty_id"])
             verified = matches(counterparty, receiver["counterparty_id"], receiver["account_id"], payload["currency"],
-                               number=bank.sanitized_account_number, clearing=bank.clearing_number, bic=bank.bank_bic)
+                               number=bank.sanitized_acc_number, clearing=bank.clearing_number, bic=bank.bank_bic)
         except (OSError, ValueError, KeyError, TypeError, AttributeError):
             self._log_payment("beneficiary_check_failed", level=logging.WARNING)
             raise UserError(_("Revolut could not confirm the beneficiary. Check that this key has Counterparties read permission.")) from None
@@ -89,7 +105,7 @@ class Payment(models.Model):
 
     def _payload(self, request_id):
         bank = self.partner_bank_id
-        if (self.state != "paid" or self.is_sent or self.is_matched or self.payment_type != "outbound" or self.amount <= 0
+        if (not self.revolut_unsettled or self.payment_type != "outbound" or self.amount <= 0
                 or self.payment_method_line_id.code != "manual" or not bank.allow_out_payment
                 or bank.partner_id.commercial_partner_id != self.partner_id.commercial_partner_id):
             raise UserError(_("Select a registered, unsent manual outgoing payment and a trusted bank account belonging to the payee."))
@@ -97,7 +113,7 @@ class Payment(models.Model):
         recipient = journal.revolut_beneficiaries.filtered(lambda item: item.bank_id == bank)
         if (journal.revolut_usage != "funding" or not recipient
                 or (journal.currency_id or self.company_id.currency_id) != self.currency_id
-                or recipient.verified_number != bank.sanitized_account_number):
+                or recipient.verified_number != bank.sanitized_acc_number):
             raise UserError(_("Verify the funding currency and beneficiary bank mapping."))
         return {"request_id": request_id, "account_id": journal.revolut_account,
                 "receiver": {"counterparty_id": str(UUID(recipient.counterparty_id)),
@@ -241,7 +257,7 @@ class TreasuryLine(models.Model):
         cutover = journal.revolut_first_day
         settings = self.env["ir.config_parameter"].sudo()
         key = f"revolut_business.next_day.{journal.id}.{account}.{cutover}"
-        day = date.fromisoformat(settings.get_str(key, cutover.isoformat()))
+        day = date.fromisoformat(settings.get_param(key, cutover.isoformat()))
         today = fields.Date.today()
         for _day in range(7):
             if day >= today:
@@ -258,7 +274,7 @@ class TreasuryLine(models.Model):
                     return
                 self._import_completed(journal, tx, account, currency)
             day = following
-            settings.set_str(key, day.isoformat())
+            settings.set_param(key, day.isoformat())
 
     def _treasury_account(self, journal, cfg, currency):
         reference = journal.revolut_interest_transaction
@@ -308,7 +324,7 @@ class TreasuryLine(models.Model):
         exact = journal._revolut_start()
         if exact:
             key = journal._revolut_cursor_key()
-        state = json.loads(settings.get_str(key, "{}"))
+        state = json.loads(settings.get_param(key, "{}"))
         start = exact or datetime.combine(journal.revolut_first_day, time.min)
         # Not named "cursor": Odoo's translation lookup treats a local of that name as a database cursor.
         position = datetime.fromisoformat(state["cursor"]) if state.get("cursor") else start
@@ -316,7 +332,7 @@ class TreasuryLine(models.Model):
         if start >= now:
             return
         company = journal.company_id.id
-        signal = settings.get_str(parameter(company, "signal"))
+        signal = settings.get_param(parameter(company, "signal"))
         if (not exact and feed_mode(self.env, company) == "webhook" and state.get("cursor")
                 and signal == state.get("signal") and now - timedelta(hours=6) < position <= now):
             return
@@ -368,7 +384,7 @@ class TreasuryLine(models.Model):
             for tx in rows:
                 self._observe_current(journal, tx, account, currency, pending)
             position = end
-        settings.set_str(key, json.dumps({"cursor": position.isoformat(), "pending": pending if exact else list(pending), "signal": signal}))
+        settings.set_param(key, json.dumps({"cursor": position.isoformat(), "pending": pending if exact else list(pending), "signal": signal}))
 
     def _observe_current(self, journal, tx, account, currency, pending):
         if not journal._revolut_eligible(tx):

@@ -4,17 +4,17 @@ from datetime import timedelta
 from odoo import _, api, fields, models
 from odoo.exceptions import UserError
 from ..audit import security_event
-from ..vault import PURPOSES, configuration, parameter
+from ..vault import PURPOSES, configuration, flag, parameter
 
 
 def feed_mode(env, company):
     config = env['ir.config_parameter'].sudo()
-    default = 'webhook' if config.get_str(parameter(company, 'webhook')) else 'cron'
-    return config.get_str(parameter(company, 'mode'), default)
+    default = 'webhook' if config.get_param(parameter(company, 'webhook')) else 'cron'
+    return config.get_param(parameter(company, 'mode'), default)
 
 
 def treasury_only(env, company):
-    return env['ir.config_parameter'].sudo().get_bool(parameter(company, 'treasury_only'))
+    return flag(env, parameter(company, 'treasury_only'))
 
 
 class Company(models.Model):
@@ -28,14 +28,14 @@ class Company(models.Model):
         for purpose in PURPOSES:
             saved = params.search([("key", "=", parameter(self.id, purpose))], limit=1)
             if saved.value:
-                expires = params.get_str(parameter(self.id, purpose + "_expires"))
+                expires = params.get_param(parameter(self.id, purpose + "_expires"))
                 result.append((purpose, saved.write_date.date(), fields.Date.to_date(expires or False)))
         return result
 
     def _revolut_plaintext_key(self):
         """True when the feed still reads an unencrypted API key from the host file."""
         self.ensure_one()
-        if self.env["ir.config_parameter"].sudo().get_str(parameter(self.id, "feed")):
+        if self.env["ir.config_parameter"].sudo().get_param(parameter(self.id, "feed")):
             return False
         try:
             return bool(configuration(self.env, self.id).get("api_key"))
@@ -112,10 +112,10 @@ class FeedSettings(models.TransientModel):
         company = self.env.company.id
         before = (feed_mode(self.env, company), treasury_only(self.env, company))
         if self.revolut_mode:
-            if self.revolut_mode == 'webhook' and not params.get_str(parameter(company, 'webhook')):
+            if self.revolut_mode == 'webhook' and not params.get_param(parameter(company, 'webhook')):
                 raise UserError(_('Configure a webhook signing secret before selecting webhook delivery.'))
-            params.set_str(parameter(company, 'mode'), self.revolut_mode)
-        params.set_bool(parameter(company, 'treasury_only'), self.revolut_treasury_only)
+            params.set_param(parameter(company, 'mode'), self.revolut_mode)
+        params.set_param(parameter(company, 'treasury_only'), 'True' if self.revolut_treasury_only else False)
         after = (feed_mode(self.env, company), treasury_only(self.env, company))
         if before != after:
             security_event("feed_settings_changed", user=self.env.uid, company=company,

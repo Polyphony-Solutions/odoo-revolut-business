@@ -91,7 +91,7 @@ class TestVault(TransactionCase):
     def save(self, path=None):
         path = path or self.root / "host.json"
         path.parent.mkdir(exist_ok=True)
-        path.write_text(json.dumps({"database": self.env.cr.dbname, "uuid": self.params.get_str("database.uuid"),
+        path.write_text(json.dumps({"database": self.env.cr.dbname, "uuid": self.params.get_param("database.uuid"),
                                     "companies": {str(self.company): self.profile}}))
 
     def wizard(self, purpose="feed", **values):
@@ -105,7 +105,7 @@ class TestVault(TransactionCase):
     def test_rotation_reencrypts_saved_credentials(self):
         self.connect("feed", credential="feed-key")
         stored = vault.parameter(self.company, "feed")
-        before = self.params.get_str(stored)
+        before = self.params.get_param(stored)
         self.assertNotIn("feed-key", before)
         old = self.profile["vault_key"]
         self.profile["vault_key"] = Fernet.generate_key().decode()
@@ -116,15 +116,21 @@ class TestVault(TransactionCase):
         self.save()
         self.assertEqual(vault.configuration(self.env, self.company)["api_key"], "feed-key")
         self.wizard("rotate").action_connect()
-        self.assertNotEqual(self.params.get_str(stored), before)
+        self.assertNotEqual(self.params.get_param(stored), before)
         del self.profile["vault_key_previous"]
         self.save()
         self.assertEqual(vault.configuration(self.env, self.company)["api_key"], "feed-key")
 
+    def test_text_parameters_read_as_booleans(self):
+        for value, expected in (("True", True), ("true", True), ("1", True), ("False", False), ("false", False),
+                                ("0", False), ("unclear", False), (False, False)):
+            self.params.set_param(vault.PROJECT_PRODUCTION_OPT_IN, value)
+            self.assertIs(vault.flag(self.env, vault.PROJECT_PRODUCTION_OPT_IN), expected, value)
+
     def test_credential_is_bound_to_its_purpose(self):
         self.connect("feed", credential="feed-key")
-        self.params.set_str(vault.parameter(self.company, "payment"),
-                            self.params.get_str(vault.parameter(self.company, "feed")))
+        self.params.set_param(vault.parameter(self.company, "payment"),
+                            self.params.get_param(vault.parameter(self.company, "feed")))
         with self.assertRaises(UserError):
             vault.configuration(self.env, self.company, "payment")
 
@@ -133,7 +139,7 @@ class TestVault(TransactionCase):
         self.save(self.root / vault.PROJECT_PROFILE)
         with self.assertRaises(UserError):
             vault.host_profile(self.env, self.company)
-        self.params.set_bool(vault.PROJECT_PRODUCTION_OPT_IN, True)
+        self.params.set_param(vault.PROJECT_PRODUCTION_OPT_IN, "True")
         self.assertEqual(vault.host_profile(self.env, self.company), self.profile)
 
     def test_unsigned_production_payment_key_is_not_saved(self):
@@ -141,7 +147,7 @@ class TestVault(TransactionCase):
         for purpose in ("payment", "draft"):
             with self.assertRaises(UserError):
                 self.connect(purpose, credential="other-key")
-            self.assertFalse(self.params.get_str(vault.parameter(self.company, purpose)))
+            self.assertFalse(self.params.get_param(vault.parameter(self.company, purpose)))
         provider = self.connect("payment", credential="other-key", signing_key="fixture")
         self.assertIn("counterparties", [c.args[2] for c in provider.call_args_list])
         self.assertEqual(vault.configuration(self.env, self.company, "payment")["signing_pem"], "fixture")
@@ -150,7 +156,7 @@ class TestVault(TransactionCase):
         self.connect("feed", credential="same-key")
         with self.assertRaises(UserError):
             self.connect("payment", credential="same-key", signing_key="fixture")
-        self.assertFalse(self.params.get_str(vault.parameter(self.company, "payment")))
+        self.assertFalse(self.params.get_param(vault.parameter(self.company, "payment")))
 
     def test_expiry_warning(self):
         today = fields.Date.today()

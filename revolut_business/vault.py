@@ -6,6 +6,7 @@ from pathlib import Path
 from cryptography.fernet import Fernet, InvalidToken, MultiFernet
 from odoo import _
 from odoo.exceptions import UserError
+from odoo.tools import str2bool
 
 
 # Odoo.sh mounts the connected project here, including when the addon is a submodule.
@@ -14,6 +15,11 @@ PROJECT_PROFILE = Path(".config/revolut-business.json")
 # Everyone who can read the repository or a staging build can read a project profile.
 PROJECT_PRODUCTION_OPT_IN = "revolut_business.allow_production_project_profile"
 PURPOSES = ("feed", "treasury", "draft", "payment", "webhook")
+
+
+def flag(env, key):
+    """Odoo 19 stores system parameters as text, so "False" must not count as true."""
+    return str2bool(env["ir.config_parameter"].sudo().get_param(key, "False"), False)
 
 
 def config_path():
@@ -36,15 +42,15 @@ def host_profile(env, company_id):
     with path.open(encoding="utf-8") as source:
         config = json.load(source)
     params = env["ir.config_parameter"].sudo()
-    if config["database"] != env.cr.dbname or config["uuid"] != params.get_str("database.uuid"):
+    if config["database"] != env.cr.dbname or config["uuid"] != params.get_param("database.uuid"):
         raise UserError(_("The Revolut configuration belongs to another database."))
     profile = config.get("companies", {}).get(str(company_id), {})
     if profile.get("environment") not in ("sandbox", "production"):
         raise UserError(_("Configure this company's environment on the host."))
-    if profile["environment"] == "production" and params.get_bool("database.is_neutralized"):
+    if profile["environment"] == "production" and params.get_param("database.is_neutralized"):
         raise UserError(_("Production credentials cannot be used by a neutralised database."))
     if (profile["environment"] == "production" and os.environ.get("ODOO_REVOLUT_CONFIG") is None
-            and not params.get_bool(PROJECT_PRODUCTION_OPT_IN)):
+            and not flag(env, PROJECT_PRODUCTION_OPT_IN)):
         raise UserError(_("The project profile is stored in Git and cannot hold production keys. "
                           "Use ODOO_REVOLUT_CONFIG, or see the README to accept this risk."))
     return profile
@@ -69,7 +75,7 @@ def decode(profile, ciphertext):
 
 def callback_token(env, company_id):
     # Domain separation keeps the routing token independent of the Revolut signing secret.
-    secret = env["ir.config_parameter"].sudo().get_str("database.secret")
+    secret = env["ir.config_parameter"].sudo().get_param("database.secret")
     if not secret:
         raise UserError(_("The database secret is required for webhook setup."))
     message = f"revolut-business/callback/v1/{env.cr.dbname}/{company_id}".encode()
@@ -83,8 +89,8 @@ def parameter(company_id, purpose):
 def store(env, company_id, purpose, sealed, expires=None):
     """Save or clear a credential together with its recorded expiry date."""
     params = env["ir.config_parameter"].sudo()
-    params.set_str(parameter(company_id, purpose), sealed)
-    params.set_str(parameter(company_id, purpose + "_expires"), expires.isoformat() if sealed and expires else False)
+    params.set_param(parameter(company_id, purpose), sealed)
+    params.set_param(parameter(company_id, purpose + "_expires"), expires.isoformat() if sealed and expires else False)
 
 
 def rotate(env, company_id):
@@ -93,10 +99,10 @@ def rotate(env, company_id):
     params = env["ir.config_parameter"].sudo()
     done = []
     for purpose in PURPOSES:
-        sealed = params.get_str(parameter(company_id, purpose))
+        sealed = params.get_param(parameter(company_id, purpose))
         if sealed:
             decode(profile, sealed)
-            params.set_str(parameter(company_id, purpose), cipher(profile).rotate(sealed.encode()).decode())
+            params.set_param(parameter(company_id, purpose), cipher(profile).rotate(sealed.encode()).decode())
             done.append(purpose)
     return done
 
@@ -109,12 +115,12 @@ def require_signing(config):
 
 def treasury_purpose(env, company_id):
     params = env["ir.config_parameter"].sudo()
-    return "treasury" if params.get_str(parameter(company_id, "treasury")) else "feed"
+    return "treasury" if params.get_param(parameter(company_id, "treasury")) else "feed"
 
 
 def configuration(env, company_id, purpose="feed"):
     profile = host_profile(env, company_id)
-    encrypted = env["ir.config_parameter"].sudo().get_str(parameter(company_id, purpose))
+    encrypted = env["ir.config_parameter"].sudo().get_param(parameter(company_id, purpose))
     if encrypted:
         data = decode(profile, encrypted)
         if (data["company"], data["environment"], data["purpose"]) != (company_id, profile["environment"], purpose):

@@ -63,6 +63,6 @@ class TestTreasuryFeed(AccountTestInvoicingCommon):
             self.assertEqual({(str(line.date), line.amount, line.revolut_leg_key) for line in imported}, expected)
             self.assertEqual(imported.currency_id, currency)
             key = f"revolut_business.next_day.{journal.id}.{account}.{first}"
-            self.env["ir.config_parameter"].sudo().set_str(key, first.isoformat())
+            self.env["ir.config_parameter"].sudo().set_param(key, first.isoformat())
             lines._cron_revolut_treasury()
             self.assertEqual(lines.search(domain).ids, imported.ids)

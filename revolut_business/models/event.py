@@ -36,7 +36,7 @@ class RevolutEvent(models.Model):
             SET next_check = EXCLUDED.next_check
         """, [company, str(UUID(transaction)), fields.Datetime.now()])
         self.invalidate_model(['next_check'], flush=False)
-        self.env.ref('revolut_business.cron_revolut_events').sudo()._trigger(coalesce=1)
+        self.env.ref('revolut_business.cron_revolut_events').sudo()._trigger()
 
     def _retrieve_scoped(self, pages, journals):
         company = self.company_id
@@ -123,7 +123,7 @@ class RevolutEvent(models.Model):
                 when = now + timedelta(minutes=minutes)
                 event.write({'attempts': event.attempts + 1, 'next_check': when, 'retrieval_failed': failed})
         if len(events) > 50:
-            self.env.ref('revolut_business.cron_revolut_events').sudo()._trigger(coalesce=1)
+            self.env.ref('revolut_business.cron_revolut_events').sudo()._trigger()
 
 
 class WebhookReceipt(models.Model):

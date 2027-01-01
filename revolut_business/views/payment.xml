@@ -5,13 +5,12 @@
         <field name="inherit_id" ref="account.view_account_payment_form"/>
         <field name="arch" type="xml">
             <xpath expr="//header" position="inside">
-                <field name="is_matched" invisible="1"/>
-                <field name="is_sent" invisible="1"/>
+                <field name="revolut_unsettled" invisible="1"/>
                 <field name="revolut_draft_enabled" groups="account.group_account_manager" invisible="1"/>
                 <button name="action_revolut_draft" type="object" string="Prepare in Revolut"
-                        groups="account.group_account_manager" invisible="not revolut_draft_enabled or revolut_request or payment_type != 'outbound' or state != 'paid' or is_sent or is_matched"/>
+                        groups="account.group_account_manager" invisible="not revolut_draft_enabled or revolut_request or payment_type != 'outbound' or not revolut_unsettled"/>
                 <button name="action_revolut_prepare" type="object" string="Prepare Revolut payment"
-                        groups="account.group_account_manager" invisible="revolut_draft_enabled or revolut_request or payment_type != 'outbound' or state != 'paid' or is_sent or is_matched"/>
+                        groups="account.group_account_manager" invisible="revolut_draft_enabled or revolut_request or payment_type != 'outbound' or not revolut_unsettled"/>
                 <button name="action_revolut_send" type="object" string="Send via Revolut"
                         groups="account.group_account_manager" invisible="revolut_state != 'prepared'"
                         confirm="Send this payment to the trusted bank account shown on this payment? Revolut is asked to confirm the recipient first."/>

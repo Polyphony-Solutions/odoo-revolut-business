@@ -13,4 +13,4 @@ If a credential may have been exposed, revoke it in Revolut Business first. Then
 
 ## Supported versions
 
-Security fixes are made on the `20.0` branch. Use the latest release for Odoo 20.
+Security fixes are made on the `20.0` branch for Odoo 20 and the `19.0` branch for Odoo 19. Use the latest version for your Odoo release.

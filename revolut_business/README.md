@@ -1,8 +1,8 @@
-# Revolut Business for Odoo 20
+# Revolut Business for Odoo 19
 
 **Beta — for controlled testing with production data.** Use a read-only Revolut credential and a dedicated validation journal. Compare each import with the bank statement before using it for accounting. For a draft-only trial, grant Payment drafts write and keep direct transfers disabled.
 
-Open-source integration for self-hosted Odoo 20 with the Accounting addon. Each business operates its own Revolut API connection. The app sends requests directly from its Odoo workers to Revolut. Installation leaves the Treasury scheduler inactive.
+Open-source integration for self-hosted Odoo 19, Community or Enterprise. Each business operates its own Revolut API connection. The app sends requests directly from its Odoo workers to Revolut. Installation leaves the Treasury scheduler inactive.
 
 [On-premises setup, cutover, security and operating SOP](ON-PREM-SOP.md)
 
@@ -25,9 +25,9 @@ The hosting administrator sets `ODOO_REVOLUT_CONFIG` to a private, service-reada
 }
 ```
 
-On Odoo.sh, when the host variable is unset, version 20.0.0.8.1 also checks `.config/revolut-business.json` at the connected customer repository root. A configured host path takes precedence even if it is broken. Test this option using an inert marker. Staging running the same code revision may receive a copy. Keep production secrets outside Git.
+On Odoo.sh, when the host variable is unset, the connector also checks `.config/revolut-business.json` at the connected customer repository root. A configured host path takes precedence even if it is broken. Test this option using an inert marker. Staging running the same code revision may receive a copy. Keep production secrets outside Git.
 
-From version 20.0.0.12.0 the connector refuses a **production** environment in this project file. Sandbox still works. If you have no other option and accept that everyone with repository or staging access can read the vault key, a Settings administrator can create the system parameter `revolut_business.allow_production_project_profile` with the Boolean value true.
+The connector refuses a **production** environment in this project file. Sandbox still works. If you have no other option and accept that everyone with repository or staging access can read the vault key, a Settings administrator can create the system parameter `revolut_business.allow_production_project_profile` with the value `True`.
 
  See the [full Odoo.sh rebuild and staging test SOP](../README.md#odoosh-project-profile-test-sop).
 
@@ -77,7 +77,7 @@ Existing subscriptions can continue using their previous URL after upgrade. To s
 
 The addon accepts JSON POST deliveries up to 256 KiB. Unrecognised callback tokens and callbacks for companies in polling mode are rejected before opening the Revolut credential. On the new URL each Odoo worker allows an immediate burst of 100 correctly addressed requests per company, replenishing at 10 per second. Excess requests receive HTTP 429 with Retry-After before Odoo opens the signing credential. The original URL has no unguessable segment, so its allowance is counted per sender address. Enable Odoo proxy mode behind a reverse proxy so that senders are told apart. This limit operates independently in each worker and resets on restart. Customer proxy configuration is optional. Application checks run after the hosting platform has accepted the connection, so network bandwidth and worker availability still depend on the host.
 
-Version 20.0.0.6.0 validates the timestamp and signature-header format before loading the signing secret or consuming the body. It authenticates the raw body with HMAC before parsing the event. An identical authenticated payload receives HTTP 204 on retry, even after its original retrieval job has completed. A private per-company receipt holds the payload digest and receipt time. Odoo's scheduled cleanup removes receipts older than two days. Upgrade the module to initialise the receipt table.
+The connector validates the timestamp and signature-header format before loading the signing secret or consuming the body. It authenticates the raw body with HMAC before parsing the event. An identical authenticated payload receives HTTP 204 on retry, even after its original retrieval job has completed. A private per-company receipt holds the payload digest and receipt time. Odoo's scheduled cleanup removes receipts older than two days.
 
 
 ### Separate read-only access for savings
@@ -108,15 +108,25 @@ This replaces the encryption key only. If a Revolut API key may have been expose
 
 Security events are written to the Odoo server log on lines containing `revolut_security`. They cover rejected webhooks, connection and feed mode changes, beneficiary mappings, payment actions, failed beneficiary checks and expiring keys. They hold record and user IDs and, for webhooks, the sender address. They never hold keys, tokens or bank account numbers. Repeated webhook rejections are sampled. Collect these lines centrally, alert on `WARNING` entries and keep them for at least six months, as the [NCSC recommends](https://www.ncsc.gov.uk/guidance/introduction-logging-security-purposes).
 
-### Upgrading to 20.0.0.12.0
+### Community and Enterprise
 
-Before upgrading a database that sends drafts or direct payments:
+The same module runs on Odoo 19 Community and Enterprise. It detects which rules apply when it runs, so there is no setting to change.
 
-- Add **Counterparties read** to the draft and payment keys.
-- Add a signing key to production draft and payment keys in Revolut, then save the API key and its PEM again in connection setup.
-- Make sure two Accounting administrators are available for direct payments. Payments already prepared but not sent must be prepared again on a new payment.
-- Check that supplier bank accounts in Odoo have an IBAN or a clearing number.
-- If production uses the Git project profile, move it to `ODOO_REVOLUT_CONFIG` or set the system parameter described above.
+| | Community | Enterprise with Accounting |
+|---|---|---|
+| Bank feeds, webhooks and payments | Yes | Yes |
+| Paying a bill in full | Odoo marks the payment **Paid** at once. It can be sent to Revolut until it is matched or marked as sent. | Odoo marks the payment **In Process**. It can be sent to Revolut until it is settled, matched or marked as sent. |
+| Payments marked as paid by hand | Cannot be sent, unless they pay a bill | Cannot be sent |
+| **Connect bank** hint | Hidden for a healthy Revolut feed | Hidden for a healthy Revolut feed |
+
+On Community, set an outstanding payments account on the journal's **Manual** payment method. Without one, Odoo may treat a bill payment as already matched, and the connector then refuses to send it.
+
+### Before sending drafts or payments
+
+- Give draft and payment keys the **Counterparties read** permission.
+- Give production draft and payment keys a signing key in Revolut, and save the API key and its PEM together.
+- Direct payments need two Accounting administrators.
+- Supplier bank accounts in Odoo need an IBAN or a clearing number.
 
 The connector needs `requests` 2.31.0 and `cryptography` 41.0.7 or later. Check this with `pip install -r requirements.txt` from the repository root, or use your operating system packages. Install security updates for both.
 

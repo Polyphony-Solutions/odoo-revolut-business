@@ -1,5 +1,5 @@
 #!/bin/sh
-# Installs the module in a disposable Odoo 20 database and runs its tests. Needs Docker.
+# Installs the module in a disposable Odoo 19 database and runs its tests. Needs Docker.
 set -eu
 name="revolut-ci-$$"
 log=$(mktemp)
@@ -16,7 +16,7 @@ until docker exec "$name-db" pg_isready -q -h 127.0.0.1 -U odoo; do
 done
 status=0
 docker run --rm --network "$name" -e HOST="$name-db" -e USER=odoo -e PASSWORD=odoo \
-  -v "$(pwd)/revolut_business:/mnt/extra-addons/revolut_business:ro" odoo:20.0 \
+  -v "$(pwd)/revolut_business:/mnt/extra-addons/revolut_business:ro" odoo:19.0 \
   odoo -d revolut_test -i revolut_business --test-tags /revolut_business --stop-after-init >"$log" 2>&1 || status=$?
 cat "$log"
 [ "$status" -eq 0 ] || exit "$status"

@@ -149,11 +149,11 @@ class Connect(models.TransientModel):
                 store(self.env, company, "draft" if purpose == "payment" else "payment", False)
             store(self.env, company, purpose, self.sealed, self.expires)
         if purpose == "webhook":
-            params.set_str(parameter(company, "private_callback"), "1")
+            params.set_param(parameter(company, "private_callback"), "1")
         if purpose in ("feed", "poll"):
             self.env["revolut.business.event"].sudo().search([("company_id", "=", company)]).unlink()
         if purpose in ("feed", "poll", "webhook"):
-            params.set_str(parameter(company, "mode"), "webhook" if purpose == "webhook" else "cron")
+            params.set_param(parameter(company, "mode"), "webhook" if purpose == "webhook" else "cron")
         security_event("connection_changed", user=self.env.uid, company=company, purpose=purpose)
         result = self._mapping_action(accounts) if purpose == "feed" else {"type": "ir.actions.act_window_close"}
         self.unlink()

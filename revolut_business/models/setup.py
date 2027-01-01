@@ -154,7 +154,7 @@ class Beneficiary(models.Model):
             bank = self.env["res.partner.bank"].browse(vals["bank_id"])
             if not bank.allow_out_payment:
                 raise ValidationError(_("Trust and verify this beneficiary account first."))
-            vals["verified_number"] = bank.sanitized_account_number
+            vals["verified_number"] = bank.sanitized_acc_number
         records = super().create(vals_list)
         for rec in records:
             security_event("beneficiary_mapped", user=self.env.uid, mapping=rec.id, journal=rec.journal_id.id,
