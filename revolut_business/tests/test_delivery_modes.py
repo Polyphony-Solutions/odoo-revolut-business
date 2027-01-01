@@ -52,8 +52,12 @@ class TestDeliveryModes(AccountTestInvoicingCommon):
             self.assertFalse(journal._revolut_feed_healthy())
             params.set_str(key, json.dumps({"cursor": now.isoformat()}))
             self.assertTrue(journal._revolut_feed_healthy())
+            dashboard = journal._get_journal_dashboard_data_batched()[journal.id]
+            self.assertTrue(dashboard["revolut_feed_healthy"])
+            self.assertFalse(dashboard["display_connect_bank_in_dashboard"])
             cron.failure_count = 1
             self.assertFalse(journal._revolut_feed_healthy())
+            self.assertFalse(journal._get_journal_dashboard_data_batched()[journal.id].get("revolut_feed_healthy"))
             cron.failure_count = 0
             params.set_str(key, json.dumps({"cursor": (now - timedelta(hours=2)).isoformat()}))
             self.assertFalse(journal._revolut_feed_healthy())

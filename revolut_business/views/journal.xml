@@ -24,4 +24,14 @@
             </page>
         </field>
     </record>
+    <record id="journal_dashboard_revolut_feed_hint" model="ir.ui.view">
+        <field name="name">account.journal.dashboard.revolut.feed.hint</field>
+        <field name="model">account.journal</field>
+        <field name="inherit_id" ref="account.account_journal_dashboard_kanban_view"/>
+        <field name="arch" type="xml">
+            <xpath expr="//t[@name='empty_journal_helper']" position="attributes">
+                <attribute name="t-if" add="!dashboard.revolut_feed_healthy" separator=" and "/>
+            </xpath>
+        </field>
+    </record>
 </odoo>

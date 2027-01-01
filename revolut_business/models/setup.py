@@ -108,7 +108,8 @@ class Journal(models.Model):
         dashboard = super()._get_journal_dashboard_data_batched()
         for journal in self:
             data = dashboard[journal.id]
-            if data.get("display_connect_bank_in_dashboard") and journal.sudo()._revolut_feed_healthy():
+            if journal.type == "bank" and journal.sudo()._revolut_feed_healthy():
+                data["revolut_feed_healthy"] = True
                 data["display_connect_bank_in_dashboard"] = False
         return dashboard
 
