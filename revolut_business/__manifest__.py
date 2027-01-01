@@ -1,6 +1,6 @@
 {
     "name": "Revolut Business Payments and Treasury",
-    "version": "20.0.0.11.0",
+    "version": "20.0.0.11.1",
     "depends": ["account"],
     "author": "Polyphony Solutions",
     "website": "https://polyphony.solutions/",
