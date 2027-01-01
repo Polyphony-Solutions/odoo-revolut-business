@@ -17,6 +17,8 @@ def call(config, method, path, *, params=None, payload=None):
     write_path = {"draft": "payment-drafts", "payment": "pay"}.get(config.get("purpose"))
     if method != "GET" and (method != "POST" or path != write_path):
         raise ValueError("This credential cannot perform the requested operation.")
+    if method == "POST" and config["environment"] == "production" and not config.get("signing_pem"):
+        raise ValueError("Production payment requests must be signed.")
     host = {"sandbox": "sandbox-b2b.revolut.com", "production": "b2b.revolut.com"}[config["environment"]]
     headers = {"Authorization": "Bearer " + config["api_key"]}
     body = None

@@ -14,7 +14,7 @@
                         groups="account.group_account_manager" invisible="revolut_draft_enabled or revolut_request or payment_type != 'outbound' or state != 'paid' or is_sent or is_matched"/>
                 <button name="action_revolut_send" type="object" string="Send via Revolut"
                         groups="account.group_account_manager" invisible="revolut_state != 'prepared'"
-                        confirm="Send this payment to the trusted bank account shown on this payment?"/>
+                        confirm="Send this payment to the trusted bank account shown on this payment? Revolut is asked to confirm the recipient first."/>
                 <button name="action_revolut_refresh" type="object" string="Check Revolut status"
                         groups="account.group_account_manager" invisible="not revolut_request or revolut_state in ('draft_check_required', 'awaiting_submission_in_revolut')"/>
             </xpath>
@@ -22,6 +22,7 @@
                 <group string="Revolut" invisible="not revolut_request">
                     <field name="revolut_state"/>
                     <field name="revolut_request"/>
+                    <field name="revolut_prepared_by"/>
                     <field name="revolut_draft_id" invisible="not revolut_draft_id"/>
                     <field name="revolut_transaction" invisible="revolut_draft_id"/>
                 </group>

@@ -1,6 +1,6 @@
 # On-premises operator SOP · Revolut Business for Odoo 20
 
-**Applies to connector 20.0.0.11.0 with timed cutover enabled.** Use this runbook for current accounts, savings and optional supplier drafts. Qualify a new version on a matched restore before activating it. Keep production approval, rehearsal and first live delivery as separate records.
+**Applies to connector 20.0.0.12.0 with timed cutover enabled.** Use this runbook for current accounts, savings and optional supplier drafts. Qualify a new version on a matched restore before activating it. Keep production approval, rehearsal and first live delivery as separate records.
 
 ## 1. Assign access before installing
 
@@ -29,7 +29,7 @@ Review effective access through groups, CI runners, support accounts, hypervisor
 |---|---|---|
 | Current feeds | Accounts read and Transactions read on the intended current accounts | List the accounts and run an account-filtered transaction read for every currency. A successful empty list is valid. |
 | Treasury | A read-only key with access to the savings account, separately if needed | Match a known statement credit to its specific positive savings leg. Verify an account-filtered read against that account ID. |
-| Supplier drafts | Accounts read and Payment drafts write, restricted to the intended funding accounts | Check each funding account is visible. In Sandbox create a draft and verify the same bank key is denied a direct transfer. |
+| Supplier drafts | Accounts read, Counterparties read and Payment drafts write, restricted to the intended funding accounts | Check each funding account is visible. In Sandbox create a draft and verify the same bank key is denied a direct transfer. |
 | Webhook registration | Authority to register/manage the subscription; its signing secret verifies incoming deliveries | Use the callback and events below. Keep subscription management separate from ordinary feed and draft credentials. |
 
 Register the appropriate public signing key for each API credential. Deliver the matching private PEM and API key privately to the setup operator. Keep counterparty-transfer write, internal-transfer write and unrelated scopes off the draft credential. Use a single read-only feed credential if it passes the required reads for every account. [Revolut API key setup](https://developer.revolut.com/docs/guides/api-console/create-key) · [Payment drafts](https://developer.revolut.com/docs/guides/manage-accounts/transfers/payment-drafts)

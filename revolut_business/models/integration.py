@@ -1,4 +1,5 @@
 import json
+import logging
 from datetime import date, datetime, time, timedelta
 from uuid import UUID, uuid4
 
@@ -6,11 +7,13 @@ from odoo import _, api, fields, models
 from odoo.exceptions import AccessError, UserError
 
 from .feed_settings import feed_mode, treasury_only
+from ..audit import security_event
+from ..beneficiary import matches
 from ..client import call
 from ..treasury import statement_values
 
 
-from ..vault import config_path, configuration, parameter, treasury_purpose
+from ..vault import config_path, configuration, parameter, require_signing, treasury_purpose
 
 
 class Payment(models.Model):
@@ -20,6 +23,7 @@ class Payment(models.Model):
     revolut_state = fields.Char(copy=False, readonly=True)
     revolut_transaction = fields.Char(copy=False, readonly=True)
     revolut_prepared = fields.Datetime(copy=False, readonly=True)
+    revolut_prepared_by = fields.Many2one("res.users", string="Prepared by", copy=False, readonly=True)
     revolut_payload = fields.Json(copy=False, readonly=True, groups="base.group_system")
 
     revolut_draft_id = fields.Char(string="Revolut draft ID", copy=False, readonly=True)
@@ -58,7 +62,30 @@ class Payment(models.Model):
             raise AccessError(_("Only an Accounting administrator may release Revolut payments."))
         self.env.cr.execute("SELECT id FROM account_payment WHERE id = %s FOR UPDATE", [self.id])
         self.invalidate_recordset()
-        return configuration(self.env, self.company_id.id, purpose)
+        config = configuration(self.env, self.company_id.id, purpose)
+        if purpose != "feed":
+            require_signing(config)
+        return config
+
+    def _log_payment(self, event, **details):
+        security_event(event, user=self.env.uid, company=self.company_id.id, payment=self.id,
+                       request=self.revolut_request, **details)
+
+    def _verify_beneficiary(self, config, payload):
+        """Read the recipient back from Revolut and compare it with the trusted Odoo bank account."""
+        receiver, bank = payload["receiver"], self.partner_bank_id
+        try:
+            counterparty = call(config, "GET", "counterparty/" + receiver["counterparty_id"])
+            verified = matches(counterparty, receiver["counterparty_id"], receiver["account_id"], payload["currency"],
+                               number=bank.sanitized_account_number, clearing=bank.clearing_number, bic=bank.bank_bic)
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            self._log_payment("beneficiary_check_failed", level=logging.WARNING)
+            raise UserError(_("Revolut could not confirm the beneficiary. Check that this key has Counterparties read permission.")) from None
+        if not verified:
+            self._log_payment("beneficiary_mismatch", level=logging.WARNING)
+            raise UserError(_("The Revolut beneficiary does not match the trusted bank account on this payment. "
+                              "Check the IBAN, or the account number with its clearing number (UK sort code), "
+                              "the currency and both mapped Revolut IDs."))
 
     def _payload(self, request_id):
         bank = self.partner_bank_id
@@ -79,15 +106,18 @@ class Payment(models.Model):
                 "reference": self.memo or self.name}
 
     def action_revolut_draft(self):
-        self._authorise("draft")
+        cfg = self._authorise("draft")
         if self.revolut_request:
             raise UserError(_("A Revolut instruction already exists. Check its recorded status."))
         request_id = str(uuid4())
         payment = self._payload(request_id)
+        self._verify_beneficiary(cfg, payment)
         del payment["request_id"]
         payload = {"title": f"Odoo {request_id}", "payments": [payment]}
         self._record_result({"revolut_request": request_id, "revolut_state": "draft_check_required",
-                             "revolut_prepared": fields.Datetime.now(), "revolut_payload": payload})
+                             "revolut_prepared": fields.Datetime.now(), "revolut_prepared_by": self.env.uid,
+                             "revolut_payload": payload})
+        self._log_payment("draft_requested")
         # Commit the unique local claim before the bank call. The draft API provides
         # no idempotency key. An interrupted callback must never replay the POST.
         registry, uid, payment_id = self.env.registry, self.env.uid, self.id
@@ -113,20 +143,25 @@ class Payment(models.Model):
             draft_id = result["id"]
             if not isinstance(draft_id, str) or not draft_id.strip():
                 raise ValueError("Missing draft ID")
-        except (OSError, ValueError, TypeError, KeyError):
+        except (OSError, ValueError, TypeError, KeyError) as error:
+            self._log_payment("draft_uncertain", level=logging.WARNING, error=type(error).__name__)
             self.message_post(body=_("Check Revolut drafts for the recorded Odoo request before taking further action."))
             return
         self._record_result({"revolut_draft_id": draft_id, "revolut_state": "awaiting_submission_in_revolut"})
+        self._log_payment("draft_created")
         self.message_post(body=_("Draft created. Review the beneficiary, amount and currency in Revolut Business."))
 
     def action_revolut_prepare(self):
-        self._authorise()
+        cfg = self._authorise()
         if self.revolut_request:
             raise UserError(_("A Revolut instruction already exists."))
         request_id = str(uuid4())
         payload = self._payload(request_id)
+        self._verify_beneficiary(cfg, payload)
         self._record_result({"revolut_request": request_id, "revolut_payload": payload,
-                             "revolut_prepared": fields.Datetime.now(), "revolut_state": "prepared"})
+                             "revolut_prepared": fields.Datetime.now(), "revolut_prepared_by": self.env.uid,
+                             "revolut_state": "prepared"})
+        self._log_payment("payment_prepared")
         self.message_post(body=_("Revolut payment prepared."))
 
     def action_revolut_send(self):
@@ -134,18 +169,24 @@ class Payment(models.Model):
         if (self.revolut_state != "prepared" or not self.revolut_prepared
                 or fields.Datetime.now() - self.revolut_prepared > timedelta(hours=1)):
             raise UserError(_("This instruction cannot be sent. Check its request ID in Revolut."))
+        if not self.revolut_prepared_by or self.revolut_prepared_by.id == self.env.uid:
+            self._log_payment("payment_self_approval_refused", level=logging.WARNING)
+            raise UserError(_("A different Accounting administrator must send this payment."))
         payload = self._payload(self.revolut_request)
         if payload != self.sudo().revolut_payload:
             raise UserError(_("The payment details have changed since preparation."))
+        self._verify_beneficiary(cfg, payload)
         try:
             result = call(cfg, "POST", "pay", payload=payload)
             tx = str(UUID(result["id"]))
             state = result["state"]
-        except (OSError, ValueError, TypeError, KeyError):
+        except (OSError, ValueError, TypeError, KeyError) as error:
             self._record_result({"revolut_state": "check_required"})
+            self._log_payment("payment_uncertain", level=logging.WARNING, error=type(error).__name__)
             self.message_post(body=_("Revolut submission requires verification. Check the request ID before further action."))
             return
         self._record_result({"revolut_transaction": tx, "revolut_state": state})
+        self._log_payment("payment_sent", state=state, prepared_by=self.revolut_prepared_by.id)
         if state in ("created", "pending", "completed"):
             self.mark_as_sent()
         self.message_post(body=_("Revolut submission recorded."))

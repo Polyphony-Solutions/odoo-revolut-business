@@ -19,6 +19,9 @@
                         <setting string="Bank connection" help="Manage feed credentials, journal mappings, webhook signing and outgoing payment permissions.">
                             <button name="%(action_connect)d" type="action" string="Open connection setup" class="btn-link"/>
                         </setting>
+                        <setting string="Saved credentials" company_dependent="1" help="Expiry dates are the ones entered during setup.">
+                            <field name="revolut_credentials" readonly="1"/>
+                        </setting>
                         <setting string="Journals and beneficiaries" help="Open the bank journal’s Revolut tab to verify mappings and trusted beneficiaries.">
                             <button name="%(account.action_account_journal_form)d" type="action" string="Open journals" class="btn-link"/>
                         </setting>

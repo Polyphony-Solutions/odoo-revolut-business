@@ -17,6 +17,12 @@
         <field name="interval_type">minutes</field>
         <field name="active" eval="False"/>
     </record>
+    <record id="cron_revolut_key_expiry" model="ir.cron">
+        <field name="name">Revolut: warn about expiring keys</field>
+        <field name="model_id" ref="base.model_res_company"/>
+        <field name="state">code</field><field name="code">model._cron_revolut_key_expiry()</field>
+        <field name="interval_number">1</field><field name="interval_type">days</field>
+    </record>
     <record id="cron_revolut_events" model="ir.cron">
         <field name="name">Revolut: retrieve notified transactions</field>
         <field name="model_id" ref="model_revolut_business_event"/>
