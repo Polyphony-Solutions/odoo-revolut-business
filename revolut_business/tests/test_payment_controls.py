@@ -172,6 +172,81 @@ class TestPaymentControls(AccountTestInvoicingCommon):
                 getattr(self.as_user(self.preparer), action)()
         self.provider.assert_not_called()
 
+    def pay_bill(self, in_payment_state=None):
+        """Pay a bill in full, as Odoo does without ("paid") or with ("in_payment") the Accounting app."""
+        if in_payment_state:
+            self.startPatcher(patch.object(type(self.env["account.move"]), "_get_invoice_in_payment_state",
+                                           lambda move: in_payment_state))
+        outstanding = self.env["account.account"].sudo().create({
+            "name": "Outstanding", "code": "OUTREV", "account_type": "asset_current", "reconcile": True})
+        line = self.payment.payment_method_line_id
+        line.payment_account_id = outstanding
+        bill = self.init_invoice("in_invoice", partner=self.partner_a, amounts=[100], post=True)
+        return self.env["account.payment.register"].sudo().with_context(
+            active_model="account.move", active_ids=bill.ids).create({
+                "journal_id": self.journal.id, "payment_method_line_id": line.id,
+                "partner_bank_id": self.bank.id})._create_payments()
+
+    def assertCannotPrepare(self, payment):
+        self.assertFalse(payment.revolut_unsettled)
+        for action in ("action_revolut_prepare", "action_revolut_draft"):
+            with self.assertRaises(UserError):
+                getattr(payment.with_user(self.preparer), action)()
+        self.assertFalse(payment.revolut_request)
+
+    def test_bill_payment_in_the_installed_edition(self):
+        payment = self.pay_bill()
+        payment.with_user(self.preparer).action_revolut_prepare()
+        payment.with_user(self.sender).action_revolut_send()
+        self.assertEqual(len(self.posts()), 1)
+
+    def test_bill_payment_without_accounting_app(self):
+        payment = self.pay_bill("paid")
+        self.assertEqual(payment.state, "reconciled")
+        payment.with_user(self.preparer).action_revolut_prepare()
+        payment.with_user(self.sender).action_revolut_send()
+        self.assertEqual(len(self.posts()), 1)
+        self.assertTrue(payment.is_sent)
+        self.assertFalse(payment.revolut_unsettled)
+
+    def test_bill_payment_with_accounting_app(self):
+        payment = self.pay_bill("in_payment")
+        self.assertEqual(payment.state, "paid")
+        payment.with_user(self.preparer).action_revolut_prepare()
+        # Someone records that it was paid another way before it is sent.
+        payment.action_validate()
+        with self.assertRaises(UserError):
+            payment.with_user(self.sender).action_revolut_send()
+        self.assertFalse(self.posts())
+
+    def test_settled_payments_cannot_be_prepared(self):
+        self.assertTrue(self.payment.revolut_unsettled)
+        self.payment.mark_as_sent()
+        self.assertCannotPrepare(self.payment)
+        self.payment.unmark_as_sent()
+        self.payment.action_validate()
+        self.assertEqual(self.payment.state, "reconciled")
+        self.assertCannotPrepare(self.payment)
+
+    def test_matched_bill_payment_cannot_be_prepared(self):
+        payment = self.pay_bill("paid")
+        liquidity = payment._seek_for_lines()[0]
+        bank_move = self.env["account.move"].sudo().create({"journal_id": self.journal.id, "line_ids": [
+            (0, 0, {"account_id": liquidity.account_id.id, "debit": liquidity.credit}),
+            (0, 0, {"account_id": self.journal.default_account_id.id, "credit": liquidity.credit})]})
+        bank_move.action_post()
+        (liquidity + bank_move.line_ids.filtered(lambda l: l.account_id == liquidity.account_id)).reconcile()
+        self.assertTrue(payment.is_matched)
+        self.assertCannotPrepare(payment)
+
+    def test_mappings_are_limited_to_allowed_companies(self):
+        other = self.env["res.company"].sudo().create({"name": "Other Revolut company"})
+        stranger = new_test_user(self.env, "rev-stranger", groups="account.group_account_manager",
+                                 company_id=other.id, company_ids=[(6, 0, other.ids)])
+        self.assertFalse(self.env["revolut.beneficiary"].with_user(stranger).search([("id", "=", self.mapping.id)]))
+        with self.assertRaises(AccessError):
+            self.mapping.with_user(stranger).read(["destination_id"])
+
     def test_clerk_cannot_pay_or_map(self):
         for action in ("prepare", "send", "draft", "refresh"):
             with self.assertRaises(AccessError):

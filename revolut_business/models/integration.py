@@ -29,6 +29,22 @@ class Payment(models.Model):
     revolut_draft_id = fields.Char(string="Revolut draft ID", copy=False, readonly=True)
     revolut_draft_enabled = fields.Boolean(compute="_compute_draft_enabled", groups="account.group_account_manager")
 
+    revolut_unsettled = fields.Boolean(compute="_compute_revolut_unsettled")
+
+    @api.depends("state", "is_sent", "is_matched", "reconciled_bill_ids")
+    def _compute_revolut_unsettled(self):
+        """Registered payments whose money has not moved yet.
+
+        Odoo 20 normally calls these "paid" and uses "reconciled" once they are settled. Without the
+        Accounting app, paying a bill in full marks the payment "reconciled" straight away, so only there
+        an unmatched bill payment still counts. Elsewhere "reconciled" can mean that a user settled it by hand.
+        """
+        settled_on_registration = self.env["account.move"]._get_invoice_in_payment_state() == "paid"
+        for payment in self:
+            payment.revolut_unsettled = not payment.is_sent and not payment.is_matched and (
+                payment.state == "paid"
+                or (payment.state == "reconciled" and settled_on_registration and bool(payment.reconciled_bill_ids)))
+
     def _compute_draft_enabled(self):
         params = self.env["ir.config_parameter"].sudo()
         for payment in self:
@@ -89,7 +105,7 @@ class Payment(models.Model):
 
     def _payload(self, request_id):
         bank = self.partner_bank_id
-        if (self.state != "paid" or self.is_sent or self.is_matched or self.payment_type != "outbound" or self.amount <= 0
+        if (not self.revolut_unsettled or self.payment_type != "outbound" or self.amount <= 0
                 or self.payment_method_line_id.code != "manual" or not bank.allow_out_payment
                 or bank.partner_id.commercial_partner_id != self.partner_id.commercial_partner_id):
             raise UserError(_("Select a registered, unsent manual outgoing payment and a trusted bank account belonging to the payee."))

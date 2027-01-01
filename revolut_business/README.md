@@ -2,7 +2,7 @@
 
 **Beta — for controlled testing with production data.** Use a read-only Revolut credential and a dedicated validation journal. Compare each import with the bank statement before using it for accounting. For a draft-only trial, grant Payment drafts write and keep direct transfers disabled.
 
-Open-source integration for self-hosted Odoo 20 with the Accounting addon. Each business operates its own Revolut API connection. The app sends requests directly from its Odoo workers to Revolut. Installation leaves the Treasury scheduler inactive.
+Open-source integration for self-hosted Odoo 20, Community or Enterprise. Each business operates its own Revolut API connection. The app sends requests directly from its Odoo workers to Revolut. Installation leaves the Treasury scheduler inactive.
 
 [On-premises setup, cutover, security and operating SOP](ON-PREM-SOP.md)
 
@@ -107,6 +107,18 @@ This replaces the encryption key only. If a Revolut API key may have been expose
 ### Security log
 
 Security events are written to the Odoo server log on lines containing `revolut_security`. They cover rejected webhooks, connection and feed mode changes, beneficiary mappings, payment actions, failed beneficiary checks and expiring keys. They hold record and user IDs and, for webhooks, the sender address. They never hold keys, tokens or bank account numbers. Repeated webhook rejections are sampled. Collect these lines centrally, alert on `WARNING` entries and keep them for at least six months, as the [NCSC recommends](https://www.ncsc.gov.uk/guidance/introduction-logging-security-purposes).
+
+### Community and Enterprise
+
+The same module runs on Odoo 20 Community and Enterprise. It detects which rules apply when it runs, so there is no setting to change.
+
+| | Community | Enterprise with Accounting |
+|---|---|---|
+| Bank feeds, webhooks and payments | Yes | Yes |
+| Paying a bill in full | Odoo marks the payment **Reconciled** at once. It can be sent to Revolut until it is matched or marked as sent. | Odoo marks the payment **Paid**. It can be sent to Revolut until it is reconciled, matched or marked as sent. |
+| Payments reconciled by hand | Cannot be sent, unless they pay a bill | Cannot be sent |
+
+On Community, set an outstanding payments account on the journal's **Manual** payment method. Without one, Odoo may treat a bill payment as already matched, and the connector then refuses to send it.
 
 ### Upgrading to 20.0.0.12.0
 
