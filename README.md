@@ -1,10 +1,10 @@
 <img src="brand/polyphony-navy.gif" alt="Polyphony Solutions" width="180" height="180">
 
-# Revolut Business for Odoo 20
+# Revolut Business for Odoo 19
 
 **Beta — for controlled testing with production data.** Use a read-only Revolut credential and a dedicated validation journal. Compare each import with the bank statement before using it for accounting. For a draft-only trial, grant Payment drafts write and keep direct transfers disabled.
 
-Polyphony Solutions maintains this independent integration for self-hosted Odoo Accounting. Import current-account and Treasury transactions by scheduled polling or signed webhook. Businesses use their own Revolut credentials. Outgoing payments require a separate opt-in.
+Polyphony Solutions maintains this independent integration for self-hosted Odoo Accounting. This branch supports Odoo 19 Community and Enterprise. Import current-account and Treasury transactions by scheduled polling or signed webhook. Businesses use their own Revolut credentials. Outgoing payments require a separate opt-in.
 
 Add the repository directory to the Odoo addons path, update the apps list, then install **Revolut Business Payments and Treasury** (`revolut_business`). Configure one company and bank journal at a time. The host administrator supplies the credential vault configuration.
 
@@ -14,7 +14,7 @@ Add the repository directory to the Odoo addons path, update the apps list, then
 
 ## Odoo.sh project-profile test SOP
 
-**Status:** Qualification procedure for Odoo 20 and connector 20.0.0.8.1 or later. An Odoo.sh customer result is still needed. The published beta 2 ZIP (20.0.0.8.0) predates this option.
+**Status:** Qualification procedure for Odoo 19 and connector 19.0.0.12.0 or later. An Odoo.sh customer result is still needed.
 
 **Purpose and scope.** Establish whether Odoo can read a harmless marker from the connected project's checkout, whether the same marker is available after a rebuild, and which staging builds receive it. This procedure tests file deployment and lookup. Bank requests, posted transactions, real credentials and enabled payment or feed jobs are unnecessary.
 
@@ -112,4 +112,4 @@ Use the branch's Odoo.sh **Rebuild** action. Wait for a successful **new build I
 
 A pass confirms only the behaviour measured on that project. In particular, a tracked file readable by staging is **unsuitable as a production-only vault key**. Odoo.sh webhook delivery, credential isolation and daily recovery require separate qualification.
 
-[Odoo.sh containers and project layout](https://www.odoo.com/documentation/20.0/administration/odoo_sh/advanced/containers.html) · [Odoo.sh branches, builds and backups](https://www.odoo.com/documentation/20.0/administration/odoo_sh/getting_started/branches.html)
+[Odoo.sh containers and project layout](https://www.odoo.com/documentation/19.0/administration/odoo_sh/advanced/containers.html) · [Odoo.sh branches, builds and backups](https://www.odoo.com/documentation/19.0/administration/odoo_sh/getting_started/branches.html)

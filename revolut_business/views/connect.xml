@@ -6,13 +6,15 @@
                 <group><field name="company_id" readonly="1"/><field name="purpose"/></group>
                 <p invisible="purpose != 'feed'">Create a Business API key with Accounts and Transactions read permissions. Next, choose the matching bank journal and its first import day. Reconnecting a feed clears its payment and webhook credentials.</p>
                 <p invisible="purpose != 'treasury'">Use the separate read-only key for the mapped savings account. Scheduled and webhook reads use this key for Treasury.</p>
-                <p invisible="purpose != 'draft'">Map the current funding account on its bank journal first. Use a separate key scoped to that account with Accounts read and Payment drafts write. Release drafts in Revolut Business.</p>
-                <p invisible="purpose != 'payment'">Use a separate key for this business with Accounts read and Transfers to counterparties write permissions. Saving enables Accounting administrators to prepare and send payments.</p>
+                <p invisible="purpose != 'draft'">Map the current funding account on its bank journal first. Use a separate key scoped to that account with Accounts read, Counterparties read and Payment drafts write. Production keys need a signing key. Release drafts in Revolut Business.</p>
+                <p invisible="purpose != 'payment'">Use a separate key for this business with Accounts read, Counterparties read and Transfers to counterparties write permissions. Production keys need a signing key. One Accounting administrator prepares each payment and a different one sends it.</p>
+                <p invisible="purpose != 'rotate'">First have the host administrator set the new vault_key and move the old one to vault_key_previous. This re-encrypts this company's saved credentials. Afterwards, remove vault_key_previous.</p>
                 <p invisible="purpose != 'webhook'">Copy the full callback URL, including its final segment. For an existing subscription, update its URL in Revolut before applying this setup. Register TransactionCreated and TransactionStateChanged with the HTTPS callback URL shown below. Enter the webhook signing secret below.</p>
                 <group invisible="purpose != 'webhook'"><field name="webhook_url" readonly="1"/></group>
-                <group invisible="purpose in ('disable', 'poll', 'map')">
+                <group invisible="purpose in ('disable', 'poll', 'map', 'rotate')">
                     <field name="credential" string="API key or webhook secret" password="True"/>
                     <field name="signing_key" string="Signing private key (PEM)" invisible="purpose == 'webhook'" widget="text" style="-webkit-text-security: disc"/>
+                    <field name="expires" invisible="purpose == 'webhook'"/>
                 </group>
                 <footer><button name="action_connect" type="object" string="Apply" class="btn-primary"/>
                 <button string="Cancel" special="cancel"/></footer>

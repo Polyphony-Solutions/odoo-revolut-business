@@ -1,0 +1,7 @@
+<odoo>
+    <record id="beneficiary_company_rule" model="ir.rule">
+        <field name="name">Revolut beneficiaries in allowed companies</field>
+        <field name="model_id" ref="model_revolut_beneficiary"/>
+        <field name="domain_force">[('company_id', 'in', company_ids)]</field>
+    </record>
+</odoo>

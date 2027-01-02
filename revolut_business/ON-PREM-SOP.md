@@ -1,6 +1,6 @@
-# On-premises operator SOP · Revolut Business for Odoo 20
+# On-premises operator SOP · Revolut Business for Odoo 19
 
-**Applies to connector 20.0.0.11.0 with timed cutover enabled.** Use this runbook for current accounts, savings and optional supplier drafts. Qualify a new version on a matched restore before activating it. Keep production approval, rehearsal and first live delivery as separate records.
+**Applies to connector 19.0.0.12.0 with timed cutover enabled.** Use this runbook for current accounts, savings and optional supplier drafts. Qualify a new version on a matched restore before activating it. Keep production approval, rehearsal and first live delivery as separate records.
 
 ## 1. Assign access before installing
 
@@ -21,7 +21,7 @@ Review effective access through groups, CI runners, support accounts, hypervisor
 1. Record the Odoo major version, addon commit, database, company and prior configuration. Take a matched database/filestore backup and prove restore with the prior code. Keep the host key's recovery copy under separate custody.
 2. Add the repository directory to the Odoo addons path, install its declared Python dependencies in the Odoo runtime, update the Apps list and install **Revolut Business Payments and Treasury**. For upgrades, update the module with the normal maintenance procedure.
 3. Generate a unique Fernet vault key per company and environment. Set the Odoo service's `ODOO_REVOLUT_CONFIG` to a private JSON profile following the example in the [configuration guide](README.md). Restrict its directory and file to the service and designated custodian, mount it read-only, and restart the affected workers. Keep it out of Git, the filestore, database-backup bundles and logs.
-4. For restored staging, neutralise the database, block production bank egress, use Sandbox keys and a different host profile, and verify the public callback targets the intended database. Retain no production secrets on rehearsal hosts.
+4. For restored staging, neutralise the database, block production bank egress, use Sandbox keys and a different host profile, and verify the public callback targets the intended database. Odoo’s database neutralisation removes saved Revolut credentials and key expiry dates for every company, including encrypted keys in unfinished setup wizards. Existing clones need to be neutralised again using the updated addon. Keep the original backup and production host profile under separate access controls.
 
 ## 3. Provision the bank connections
 
@@ -29,7 +29,7 @@ Review effective access through groups, CI runners, support accounts, hypervisor
 |---|---|---|
 | Current feeds | Accounts read and Transactions read on the intended current accounts | List the accounts and run an account-filtered transaction read for every currency. A successful empty list is valid. |
 | Treasury | A read-only key with access to the savings account, separately if needed | Match a known statement credit to its specific positive savings leg. Verify an account-filtered read against that account ID. |
-| Supplier drafts | Accounts read and Payment drafts write, restricted to the intended funding accounts | Check each funding account is visible. In Sandbox create a draft and verify the same bank key is denied a direct transfer. |
+| Supplier drafts | Accounts read, Counterparties read and Payment drafts write, restricted to the intended funding accounts | Check each funding account is visible. In Sandbox create a draft and verify the same bank key is denied a direct transfer. |
 | Webhook registration | Authority to register/manage the subscription; its signing secret verifies incoming deliveries | Use the callback and events below. Keep subscription management separate from ordinary feed and draft credentials. |
 
 Register the appropriate public signing key for each API credential. Deliver the matching private PEM and API key privately to the setup operator. Keep counterparty-transfer write, internal-transfer write and unrelated scopes off the draft credential. Use a single read-only feed credential if it passes the required reads for every account. [Revolut API key setup](https://developer.revolut.com/docs/guides/api-console/create-key) · [Payment drafts](https://developer.revolut.com/docs/guides/manage-accounts/transfers/payment-drafts)

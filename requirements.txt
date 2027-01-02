@@ -1,0 +1,4 @@
+# Minimum versions. Kept out of the Odoo manifest because Odoo can only read version
+# limits there when the optional "packaging" library is already installed.
+requests>=2.31.0
+cryptography>=41.0.7

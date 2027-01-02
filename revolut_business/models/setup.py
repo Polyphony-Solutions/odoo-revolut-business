@@ -3,6 +3,7 @@ from datetime import datetime, time, timedelta, timezone
 from dateutil.relativedelta import relativedelta
 from uuid import UUID
 
+from ..audit import security_event
 from ..vault import parameter, treasury_purpose, config_path
 from .feed_settings import treasury_only, feed_mode
 
@@ -153,8 +154,18 @@ class Beneficiary(models.Model):
             bank = self.env["res.partner.bank"].browse(vals["bank_id"])
             if not bank.allow_out_payment:
                 raise ValidationError(_("Trust and verify this beneficiary account first."))
-            vals["verified_number"] = bank.sanitized_account_number
-        return super().create(vals_list)
+            vals["verified_number"] = bank.sanitized_acc_number
+        records = super().create(vals_list)
+        for rec in records:
+            security_event("beneficiary_mapped", user=self.env.uid, mapping=rec.id, journal=rec.journal_id.id,
+                           bank_account=rec.bank_id.id)
+        return records
+
+    def unlink(self):
+        for rec in self:
+            security_event("beneficiary_removed", user=self.env.uid, mapping=rec.id, journal=rec.journal_id.id,
+                           bank_account=rec.bank_id.id)
+        return super().unlink()
 
     def write(self, vals):
         if {"bank_id", "verified_number", "journal_id", "counterparty_id", "destination_id"} & vals.keys():

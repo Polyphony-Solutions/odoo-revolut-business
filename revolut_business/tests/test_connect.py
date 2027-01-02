@@ -25,12 +25,12 @@ class TestSetup(TransactionCase):
             path = Path(tmp) / vault.PROJECT_PROFILE
             self.assertIsNone(vault.config_path())
             path.parent.mkdir()
-            config = {"database": self.env.cr.dbname, "uuid": params.get_str("database.uuid"),
+            config = {"database": self.env.cr.dbname, "uuid": params.get_param("database.uuid"),
                       "companies": {str(company): {"environment": "sandbox"}}}
             path.write_text(json.dumps(config))
             self.assertEqual(vault.config_path(), path)
             self.assertEqual(vault.host_profile(self.env, company), {"environment": "sandbox"})
-            params.set_bool("database.is_neutralized", True)
+            params.set_param("database.is_neutralized", "True")
             config["companies"][str(company)]["environment"] = "production"
             path.write_text(json.dumps(config))
             with self.assertRaises(UserError):
@@ -52,7 +52,7 @@ class TestSetup(TransactionCase):
         env = self.env
         company = env.company.id
         params = env["ir.config_parameter"].sudo()
-        host = {"database": env.cr.dbname, "uuid": params.get_str("database.uuid"),
+        host = {"database": env.cr.dbname, "uuid": params.get_param("database.uuid"),
                 "companies": {str(company): {"environment": "sandbox", "vault_key": Fernet.generate_key().decode()}}}
         account = str(uuid4())
         with NamedTemporaryFile(mode="w") as f, patch.dict(os.environ, ODOO_REVOLUT_CONFIG=f.name), patch.object(
@@ -120,10 +120,10 @@ class TestWebhookHTTP(HttpCase):
         headers = {"Content-Type": "application/json", "Revolut-Request-Timestamp": stamp,
                    "Revolut-Signature": "v1=" + hmac.digest(b"fixture", b"v1." + stamp.encode() + b"." + body, "sha256").hex()}
         path = f"/revolut/business/events/{company}"
-        self.env["ir.config_parameter"].sudo().set_str(parameter(company, "mode"), "webhook")
+        self.env["ir.config_parameter"].sudo().set_param(parameter(company, "mode"), "webhook")
         legacy = path
         path += "/" + callback_token(self.env, company)
-        self.env["ir.config_parameter"].sudo().set_str(parameter(company, "private_callback"), "1")
+        self.env["ir.config_parameter"].sudo().set_param(parameter(company, "private_callback"), "1")
         with patch("odoo.addons.revolut_business.webhook.configuration", return_value={"api_key": "fixture"}) as vault:
             self.assertEqual(self.url_open(legacy, data=body, headers=headers).status_code, 404)
             self.assertEqual(self.url_open(legacy + "/" + "0" * 64, data=body, headers=headers).status_code, 404)
@@ -140,9 +140,9 @@ class TestWebhookHTTP(HttpCase):
             self.assertFalse(events.search(domain))
             self.assertEqual(self.url_open(path, data=body + b" ", headers=headers).status_code, 403)
             params = self.env["ir.config_parameter"].sudo()
-            params.set_str(parameter(company, "private_callback"), False)
+            params.set_param(parameter(company, "private_callback"), False)
             self.assertEqual(self.url_open(legacy, data=body, headers=headers).status_code, 204)
-            params.set_str(parameter(company, "mode"), "cron")
+            params.set_param(parameter(company, "mode"), "cron")
             vault.reset_mock()
             self.assertEqual(self.url_open(path, data=body, headers=headers).status_code, 404)
             vault.assert_not_called()

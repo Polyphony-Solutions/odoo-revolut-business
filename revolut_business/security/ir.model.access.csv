@@ -1,0 +1,5 @@
+id,name,model_id:id,group_id:id,perm_read,perm_write,perm_create,perm_unlink
+access_revolut_beneficiary_manager,Revolut beneficiary manager,model_revolut_beneficiary,account.group_account_manager,1,1,1,1
+access_revolut_connect_system,Configure Revolut Business,model_revolut_connect,base.group_system,1,1,1,1
+access_revolut_map_system,Map Revolut journals,model_revolut_map_journal,base.group_system,1,1,1,1
+access_revolut_choice_system,Select Revolut accounts,model_revolut_account_choice,base.group_system,1,1,1,1
