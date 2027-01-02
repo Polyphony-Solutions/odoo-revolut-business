@@ -3,8 +3,12 @@ import json
 from odoo import _, api, fields, models
 from odoo.exceptions import AccessError, UserError
 
+from ..audit import security_event
 from ..client import call
-from ..vault import callback_token, cipher, configuration, decode, host_profile, parameter, treasury_purpose
+from ..vault import (
+    callback_token, cipher, configuration, decode, host_profile, parameter, require_signing, rotate, store,
+    treasury_purpose,
+)
 
 
 class Connect(models.TransientModel):
@@ -15,9 +19,11 @@ class Connect(models.TransientModel):
     purpose = fields.Selection([("feed", "Connect read-only feeds"), ("map", "Map another bank journal"),
                                 ("treasury", "Connect separate Treasury feed"), ("draft", "Enable payment drafts"), ("payment", "Enable direct outgoing payments"),
                                 ("disable", "Disable outgoing payments"), ("webhook", "Enable webhook delivery"),
-                                ("poll", "Return to scheduled polling")], required=True, default="feed")
+                                ("poll", "Return to scheduled polling"),
+                                ("rotate", "Re-encrypt saved credentials")], required=True, default="feed")
     webhook_url = fields.Char(compute="_compute_url")
     credential = fields.Char(store=False)
+    expires = fields.Date(string="Key expiry date")
 
     @api.depends("company_id")
     def _compute_url(self):
@@ -84,10 +90,15 @@ class Connect(models.TransientModel):
             action = self._mapping_action(accounts)
             self.unlink()
             return action
+        if purpose == "rotate":
+            security_event("credentials_reencrypted", user=self.env.uid, company=company,
+                           purposes=",".join(rotate(self.env, company)))
+            self.unlink()
+            return {"type": "ir.actions.act_window_close"}
         if purpose == "disable":
-            params.set_str(parameter(company, "draft"), False)
+            store(self.env, company, "draft", False)
         if purpose in ("disable", "poll"):
-            params.set_str(parameter(company, "payment" if purpose == "disable" else "webhook"), False)
+            store(self.env, company, "payment" if purpose == "disable" else "webhook", False)
         else:
             profile = host_profile(self.env, company)
             if not self.sealed:
@@ -95,6 +106,8 @@ class Connect(models.TransientModel):
             data = decode(profile, self.sealed)
             if (data["company"], data["environment"], data["purpose"]) != (company, profile["environment"], purpose):
                 raise UserError(_("Re-enter the credential for this operation."))
+            if purpose in ("payment", "draft"):
+                require_signing(data)
             if purpose == "treasury":
                 journals = self.env["account.journal"].sudo().search([
                     ("company_id", "=", company), ("revolut_usage", "=", "savings")])
@@ -108,6 +121,9 @@ class Connect(models.TransientModel):
             if purpose in ("feed", "payment", "draft"):
                 try:
                     accounts = call(data, "GET", "accounts")
+                    if purpose != "feed":
+                        # Each payment compares its beneficiary with Revolut before submission.
+                        call(data, "GET", "counterparties", params={"limit": 1})
                     if purpose == "draft":
                         funding = self.env["account.journal"].sudo().search([
                             ("company_id", "=", company), ("revolut_usage", "=", "funding")])
@@ -128,16 +144,17 @@ class Connect(models.TransientModel):
                     raise UserError(_("Revolut could not verify read access. Check the environment, key and permissions.")) from None
             if purpose == "feed":
                 for previous in ("payment", "draft", "webhook"):
-                    params.set_str(parameter(company, previous), False)
+                    store(self.env, company, previous, False)
             if purpose in ("payment", "draft"):
-                params.set_str(parameter(company, "draft" if purpose == "payment" else "payment"), False)
-            params.set_str(parameter(company, purpose), self.sealed)
+                store(self.env, company, "draft" if purpose == "payment" else "payment", False)
+            store(self.env, company, purpose, self.sealed, self.expires)
         if purpose == "webhook":
             params.set_str(parameter(company, "private_callback"), "1")
         if purpose in ("feed", "poll"):
             self.env["revolut.business.event"].sudo().search([("company_id", "=", company)]).unlink()
         if purpose in ("feed", "poll", "webhook"):
             params.set_str(parameter(company, "mode"), "webhook" if purpose == "webhook" else "cron")
+        security_event("connection_changed", user=self.env.uid, company=company, purpose=purpose)
         result = self._mapping_action(accounts) if purpose == "feed" else {"type": "ir.actions.act_window_close"}
         self.unlink()
         return result

@@ -1,0 +1,9 @@
+# Credentials. Never commit these.
+.config/
+revolut-business.json
+*.pem
+*.key
+
+.idea/
+__pycache__/
+*.pyc

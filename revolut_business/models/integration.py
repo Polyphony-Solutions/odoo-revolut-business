@@ -1,4 +1,5 @@
 import json
+import logging
 from datetime import date, datetime, time, timedelta
 from uuid import UUID, uuid4
 
@@ -6,11 +7,13 @@ from odoo import _, api, fields, models
 from odoo.exceptions import AccessError, UserError
 
 from .feed_settings import feed_mode, treasury_only
+from ..audit import security_event
+from ..beneficiary import matches
 from ..client import call
 from ..treasury import statement_values
 
 
-from ..vault import config_path, configuration, parameter, treasury_purpose
+from ..vault import config_path, configuration, parameter, require_signing, treasury_purpose
 
 
 class Payment(models.Model):
@@ -20,10 +23,27 @@ class Payment(models.Model):
     revolut_state = fields.Char(copy=False, readonly=True)
     revolut_transaction = fields.Char(copy=False, readonly=True)
     revolut_prepared = fields.Datetime(copy=False, readonly=True)
+    revolut_prepared_by = fields.Many2one("res.users", string="Prepared by", copy=False, readonly=True)
     revolut_payload = fields.Json(copy=False, readonly=True, groups="base.group_system")
 
     revolut_draft_id = fields.Char(string="Revolut draft ID", copy=False, readonly=True)
     revolut_draft_enabled = fields.Boolean(compute="_compute_draft_enabled", groups="account.group_account_manager")
+
+    revolut_unsettled = fields.Boolean(compute="_compute_revolut_unsettled")
+
+    @api.depends("state", "is_sent", "is_matched", "reconciled_bill_ids")
+    def _compute_revolut_unsettled(self):
+        """Registered payments whose money has not moved yet.
+
+        Odoo 20 normally calls these "paid" and uses "reconciled" once they are settled. Without the
+        Accounting app, paying a bill in full marks the payment "reconciled" straight away, so only there
+        an unmatched bill payment still counts. Elsewhere "reconciled" can mean that a user settled it by hand.
+        """
+        settled_on_registration = self.env["account.move"]._get_invoice_in_payment_state() == "paid"
+        for payment in self:
+            payment.revolut_unsettled = not payment.is_sent and not payment.is_matched and (
+                payment.state == "paid"
+                or (payment.state == "reconciled" and settled_on_registration and bool(payment.reconciled_bill_ids)))
 
     def _compute_draft_enabled(self):
         params = self.env["ir.config_parameter"].sudo()
@@ -58,11 +78,34 @@ class Payment(models.Model):
             raise AccessError(_("Only an Accounting administrator may release Revolut payments."))
         self.env.cr.execute("SELECT id FROM account_payment WHERE id = %s FOR UPDATE", [self.id])
         self.invalidate_recordset()
-        return configuration(self.env, self.company_id.id, purpose)
+        config = configuration(self.env, self.company_id.id, purpose)
+        if purpose != "feed":
+            require_signing(config)
+        return config
+
+    def _log_payment(self, event, **details):
+        security_event(event, user=self.env.uid, company=self.company_id.id, payment=self.id,
+                       request=self.revolut_request, **details)
+
+    def _verify_beneficiary(self, config, payload):
+        """Read the recipient back from Revolut and compare it with the trusted Odoo bank account."""
+        receiver, bank = payload["receiver"], self.partner_bank_id
+        try:
+            counterparty = call(config, "GET", "counterparty/" + receiver["counterparty_id"])
+            verified = matches(counterparty, receiver["counterparty_id"], receiver["account_id"], payload["currency"],
+                               number=bank.sanitized_account_number, clearing=bank.clearing_number, bic=bank.bank_bic)
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            self._log_payment("beneficiary_check_failed", level=logging.WARNING)
+            raise UserError(_("Revolut could not confirm the beneficiary. Check that this key has Counterparties read permission.")) from None
+        if not verified:
+            self._log_payment("beneficiary_mismatch", level=logging.WARNING)
+            raise UserError(_("The Revolut beneficiary does not match the trusted bank account on this payment. "
+                              "Check the IBAN, or the account number with its clearing number (UK sort code), "
+                              "the currency and both mapped Revolut IDs."))
 
     def _payload(self, request_id):
         bank = self.partner_bank_id
-        if (self.state != "paid" or self.is_sent or self.is_matched or self.payment_type != "outbound" or self.amount <= 0
+        if (not self.revolut_unsettled or self.payment_type != "outbound" or self.amount <= 0
                 or self.payment_method_line_id.code != "manual" or not bank.allow_out_payment
                 or bank.partner_id.commercial_partner_id != self.partner_id.commercial_partner_id):
             raise UserError(_("Select a registered, unsent manual outgoing payment and a trusted bank account belonging to the payee."))
@@ -79,15 +122,18 @@ class Payment(models.Model):
                 "reference": self.memo or self.name}
 
     def action_revolut_draft(self):
-        self._authorise("draft")
+        cfg = self._authorise("draft")
         if self.revolut_request:
             raise UserError(_("A Revolut instruction already exists. Check its recorded status."))
         request_id = str(uuid4())
         payment = self._payload(request_id)
+        self._verify_beneficiary(cfg, payment)
         del payment["request_id"]
         payload = {"title": f"Odoo {request_id}", "payments": [payment]}
         self._record_result({"revolut_request": request_id, "revolut_state": "draft_check_required",
-                             "revolut_prepared": fields.Datetime.now(), "revolut_payload": payload})
+                             "revolut_prepared": fields.Datetime.now(), "revolut_prepared_by": self.env.uid,
+                             "revolut_payload": payload})
+        self._log_payment("draft_requested")
         # Commit the unique local claim before the bank call. The draft API provides
         # no idempotency key. An interrupted callback must never replay the POST.
         registry, uid, payment_id = self.env.registry, self.env.uid, self.id
@@ -113,20 +159,25 @@ class Payment(models.Model):
             draft_id = result["id"]
             if not isinstance(draft_id, str) or not draft_id.strip():
                 raise ValueError("Missing draft ID")
-        except (OSError, ValueError, TypeError, KeyError):
+        except (OSError, ValueError, TypeError, KeyError) as error:
+            self._log_payment("draft_uncertain", level=logging.WARNING, error=type(error).__name__)
             self.message_post(body=_("Check Revolut drafts for the recorded Odoo request before taking further action."))
             return
         self._record_result({"revolut_draft_id": draft_id, "revolut_state": "awaiting_submission_in_revolut"})
+        self._log_payment("draft_created")
         self.message_post(body=_("Draft created. Review the beneficiary, amount and currency in Revolut Business."))
 
     def action_revolut_prepare(self):
-        self._authorise()
+        cfg = self._authorise()
         if self.revolut_request:
             raise UserError(_("A Revolut instruction already exists."))
         request_id = str(uuid4())
         payload = self._payload(request_id)
+        self._verify_beneficiary(cfg, payload)
         self._record_result({"revolut_request": request_id, "revolut_payload": payload,
-                             "revolut_prepared": fields.Datetime.now(), "revolut_state": "prepared"})
+                             "revolut_prepared": fields.Datetime.now(), "revolut_prepared_by": self.env.uid,
+                             "revolut_state": "prepared"})
+        self._log_payment("payment_prepared")
         self.message_post(body=_("Revolut payment prepared."))
 
     def action_revolut_send(self):
@@ -134,18 +185,24 @@ class Payment(models.Model):
         if (self.revolut_state != "prepared" or not self.revolut_prepared
                 or fields.Datetime.now() - self.revolut_prepared > timedelta(hours=1)):
             raise UserError(_("This instruction cannot be sent. Check its request ID in Revolut."))
+        if not self.revolut_prepared_by or self.revolut_prepared_by.id == self.env.uid:
+            self._log_payment("payment_self_approval_refused", level=logging.WARNING)
+            raise UserError(_("A different Accounting administrator must send this payment."))
         payload = self._payload(self.revolut_request)
         if payload != self.sudo().revolut_payload:
             raise UserError(_("The payment details have changed since preparation."))
+        self._verify_beneficiary(cfg, payload)
         try:
             result = call(cfg, "POST", "pay", payload=payload)
             tx = str(UUID(result["id"]))
             state = result["state"]
-        except (OSError, ValueError, TypeError, KeyError):
+        except (OSError, ValueError, TypeError, KeyError) as error:
             self._record_result({"revolut_state": "check_required"})
+            self._log_payment("payment_uncertain", level=logging.WARNING, error=type(error).__name__)
             self.message_post(body=_("Revolut submission requires verification. Check the request ID before further action."))
             return
         self._record_result({"revolut_transaction": tx, "revolut_state": state})
+        self._log_payment("payment_sent", state=state, prepared_by=self.revolut_prepared_by.id)
         if state in ("created", "pending", "completed"):
             self.mark_as_sent()
         self.message_post(body=_("Revolut submission recorded."))
@@ -269,14 +326,15 @@ class TreasuryLine(models.Model):
             key = journal._revolut_cursor_key()
         state = json.loads(settings.get_str(key, "{}"))
         start = exact or datetime.combine(journal.revolut_first_day, time.min)
-        cursor = datetime.fromisoformat(state["cursor"]) if state.get("cursor") else start
+        # Not named "cursor": Odoo's translation lookup treats a local of that name as a database cursor.
+        position = datetime.fromisoformat(state["cursor"]) if state.get("cursor") else start
         now = fields.Datetime.now()
         if start >= now:
             return
         company = journal.company_id.id
         signal = settings.get_str(parameter(company, "signal"))
         if (not exact and feed_mode(self.env, company) == "webhook" and state.get("cursor")
-                and signal == state.get("signal") and now - timedelta(hours=6) < cursor <= now):
+                and signal == state.get("signal") and now - timedelta(hours=6) < position <= now):
             return
         savings = journal.revolut_usage == "savings"
         cfg = configuration(self.env, company, treasury_purpose(self.env, company) if savings else "feed")
@@ -305,11 +363,11 @@ class TreasuryLine(models.Model):
             pending.pop(tx_id)
             self._observe_current(journal, tx, account, currency, pending)
         for _window in range(7):
-            if cursor >= now:
+            if position >= now:
                 break
-            end = min(now, cursor + timedelta(days=1))
+            end = min(now, position + timedelta(days=1))
             # Re-read the boundary for delayed visibility. Unique leg IDs absorb overlaps.
-            lower = max(start, cursor - timedelta(minutes=5))
+            lower = max(start, position - timedelta(minutes=5))
             while True:
                 rows = call(cfg, "GET", "transactions", params={
                     "account": account, "from": lower.isoformat() + "Z", "to": end.isoformat() + "Z", "count": 1000})
@@ -317,16 +375,16 @@ class TreasuryLine(models.Model):
                     raise UserError(_("Invalid Revolut transaction page."))
                 if len(rows) < 1000:
                     break
-                if lower < cursor:
-                    lower = cursor
+                if lower < position:
+                    lower = position
                     continue
-                if end - cursor <= timedelta(seconds=1):
+                if end - position <= timedelta(seconds=1):
                     raise UserError(_("Too many Revolut transactions in one second. The feed cursor has been retained."))
-                end = cursor + (end - cursor) / 2
+                end = position + (end - position) / 2
             for tx in rows:
                 self._observe_current(journal, tx, account, currency, pending)
-            cursor = end
-        settings.set_str(key, json.dumps({"cursor": cursor.isoformat(), "pending": pending if exact else list(pending), "signal": signal}))
+            position = end
+        settings.set_str(key, json.dumps({"cursor": position.isoformat(), "pending": pending if exact else list(pending), "signal": signal}))
 
     def _observe_current(self, journal, tx, account, currency, pending):
         if not journal._revolut_eligible(tx):

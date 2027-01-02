@@ -91,14 +91,15 @@ class TestCurrentFeed(AccountTestInvoicingCommon):
             "journal_id": journal.id, "payment_type": "outbound",
             "partner_type": "supplier", "partner_id": self.partner_a.id, "amount": 1,
         })
-        cfg = {"purpose": "draft"}
+        cfg = {"purpose": "draft", "environment": "sandbox"}
         data = {"amount": 1, "currency": "EUR", "account_id": str(uuid4()),
-                "receiver": {"counterparty_id": str(uuid4())}, "reference": "QA"}
+                "receiver": {"counterparty_id": str(uuid4()), "account_id": str(uuid4())}, "reference": "QA"}
         with self.assertRaises(ValueError):
             call(cfg, "POST", "pay", payload=data)
         original_state = payment.state
         with patch.object(integration, "configuration", return_value=cfg), patch.object(
                 type(payment), "_payload", side_effect=lambda rid, **kw: dict(data, request_id=rid)), patch.object(
+                type(payment), "_verify_beneficiary"), patch.object(
                 integration, "call", return_value={"id": "123"}) as provider:
             payment.action_revolut_draft()
             provider.assert_not_called()
@@ -138,8 +139,16 @@ class TestCurrentFeed(AccountTestInvoicingCommon):
                 lambda line: line.code == "manual")[:1].id})
         payment.action_post()
         original_state = payment.state
-        with patch.object(integration, "configuration", return_value={"purpose": "draft"}), patch.object(
-                integration, "call", return_value={"id": str(uuid4())}) as provider:
+
+        def response(config, method, path, **kwargs):
+            if method == "POST":
+                return {"id": str(uuid4())}
+            self.assertEqual(path, "counterparty/" + counterparty)
+            return {"id": counterparty, "state": "created", "accounts": [
+                {"id": destination, "currency": payment.currency_id.name, "iban": "DRAFTTEST0001"}]}
+
+        with patch.object(integration, "configuration", return_value={"purpose": "draft", "environment": "sandbox"}), patch.object(
+                integration, "call", side_effect=response) as provider:
             payment.action_revolut_draft()
             payment._submit_reserved_draft(payment.revolut_request)
             sent, = provider.call_args.kwargs["payload"]["payments"]
