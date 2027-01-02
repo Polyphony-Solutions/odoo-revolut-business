@@ -13,15 +13,25 @@ def _from_gb_iban(number):
     return set()
 
 
+def _bic(value):
+    """Keep a specific branch identifier; an omitted branch denotes XXX."""
+    value = _clean(value)
+    if re.fullmatch(r"[A-Z0-9]{4}[A-Z]{2}[A-Z0-9]{2}", value):
+        return value + "XXX"
+    if re.fullmatch(r"[A-Z0-9]{4}[A-Z]{2}[A-Z0-9]{5}", value):
+        return value
+    return ""
+
+
 def odoo_identities(number, clearing, bic):
-    number, clearing, bic = _clean(number), _clean(clearing), _clean(bic)
+    number, clearing, bic = _clean(number), _clean(clearing), _bic(bic)
     if not number:
         return set()
     result = {("number", number)} | _from_gb_iban(number)
     if clearing:
         result.add(("local", clearing, number))
     if bic:
-        result.add(("bic", bic[:8], number))
+        result.add(("bic", bic, number))
     return result
 
 
@@ -36,8 +46,8 @@ def provider_identities(account):
         # Domestic account numbers are only unique within a bank or branch.
         codes = {_clean(account.get(field)) for field in ("sort_code", "routing_number", "bsb_code", "ifsc")} - {""}
         result |= {("local", code, number) for code in codes}
-        if not codes and _clean(account.get("bic")):
-            result.add(("bic", _clean(account["bic"])[:8], number))
+        if not codes and (bic := _bic(account.get("bic"))):
+            result.add(("bic", bic, number))
     return result
 
 

@@ -28,6 +28,12 @@ class TestBeneficiaryMatch(TransactionCase):
         self.assertTrue(self.check("55555555", {"iban": IBAN}, clearing="202015"))
         self.assertTrue(self.check("123", {"account_no": "123", "bic": "ABCDEFGHXXX"}, bic="ABCDEFGH"))
 
+    def test_bic_branch_identity(self):
+        account = {"account_no": "123", "bic": "TESTGB2L001"}
+        self.assertTrue(self.check("123", account, bic="TESTGB2L001"))
+        self.assertFalse(self.check("123", account, bic="TESTGB2L002"))
+        self.assertFalse(self.check("123", account, bic="TESTGB2L"))
+
     def test_different_or_ambiguous_account(self):
         uk = {"account_no": "55555555", "sort_code": "202015", "bic": "BUKBGB22"}
         self.assertFalse(self.check(IBAN, {"iban": "FR1420041010050500013M02606"}))
