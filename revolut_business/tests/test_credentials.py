@@ -14,6 +14,7 @@ from cryptography.hazmat.primitives.serialization import Encoding, NoEncryption,
 
 from odoo import fields
 from odoo.exceptions import AccessError, UserError
+from odoo.modules.neutralize import get_neutralization_queries
 from odoo.tests import TransactionCase, new_test_user
 
 from .. import client, vault
@@ -101,6 +102,29 @@ class TestVault(TransactionCase):
         with patch.object(connect, "call", return_value=accounts or [{"id": "account"}]) as provider:
             self.wizard(purpose, **values).action_connect()
         return provider
+
+    def test_neutralization_clears_saved_and_unfinished_credentials(self):
+        other = self.env["res.company"].create({"name": "Other company"})
+        wizard = self.wizard(credential="unfinished-fixture")
+        self.assertTrue(wizard.sealed)
+        keys = []
+        for company in (self.company, other.id):
+            for purpose in vault.PURPOSES:
+                vault.store(self.env, company, purpose, wizard.sealed, fields.Date.today())
+                keys.extend(vault.parameter(company, suffix) for suffix in (purpose, purpose + "_expires"))
+        mode = vault.parameter(self.company, "mode")
+        self.params.set_str(mode, "webhook")
+        self.env.flush_all()
+        self.assertEqual(self.params.search_count([("key", "in", keys)]), len(keys))
+        queries = list(get_neutralization_queries(["revolut_business"]))
+        self.assertTrue(queries)
+        for _ in range(2):
+            for query in queries:
+                self.env.cr.execute(query)
+            self.env.invalidate_all()
+            self.assertFalse(wizard.sealed)
+            self.assertFalse(self.params.search_count([("key", "in", keys)]))
+            self.assertEqual(self.params.search([("key", "=", mode)]).value, "webhook")
 
     def test_rotation_reencrypts_saved_credentials(self):
         self.connect("feed", credential="feed-key")
