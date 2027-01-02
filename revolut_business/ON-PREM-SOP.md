@@ -21,7 +21,7 @@ Review effective access through groups, CI runners, support accounts, hypervisor
 1. Record the Odoo major version, addon commit, database, company and prior configuration. Take a matched database/filestore backup and prove restore with the prior code. Keep the host key's recovery copy under separate custody.
 2. Add the repository directory to the Odoo addons path, install its declared Python dependencies in the Odoo runtime, update the Apps list and install **Revolut Business Payments and Treasury**. For upgrades, update the module with the normal maintenance procedure.
 3. Generate a unique Fernet vault key per company and environment. Set the Odoo service's `ODOO_REVOLUT_CONFIG` to a private JSON profile following the example in the [configuration guide](README.md). Restrict its directory and file to the service and designated custodian, mount it read-only, and restart the affected workers. Keep it out of Git, the filestore, database-backup bundles and logs.
-4. For restored staging, neutralise the database, block production bank egress, use Sandbox keys and a different host profile, and verify the public callback targets the intended database. Retain no production secrets on rehearsal hosts.
+4. For restored staging, neutralise the database, block production bank egress, use Sandbox keys and a different host profile, and verify the public callback targets the intended database. Odoo’s database neutralisation removes saved Revolut credentials and key expiry dates for every company, including encrypted keys in unfinished setup wizards. Existing clones need to be neutralised again using the updated addon. Keep the original backup and production host profile under separate access controls.
 
 ## 3. Provision the bank connections
 
